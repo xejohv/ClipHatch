@@ -1,0 +1,98 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace TailClip;
+
+/// <summary>客户端导入连接信息：粘贴服务端复制出来的那串，解析成 主机/端口/密码。</summary>
+internal sealed class ImportForm : Form
+{
+    private readonly TextBox input = new()
+    {
+        Multiline = true,
+        ScrollBars = ScrollBars.Vertical,
+        AcceptsReturn = true,
+        WordWrap = false
+    };
+
+    private readonly Label error = new()
+    {
+        AutoSize = false,
+        ForeColor = Color.Firebrick
+    };
+
+    public string Host { get; private set; } = "";
+    public int Port { get; private set; } = ConnectionCode.DefaultPort;
+    public string Password { get; private set; } = "";
+
+    public ImportForm(string? clipboardText)
+    {
+        Text = AppText.Text("import.title");
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterParent;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        ClientSize = new Size(472, 252);
+        Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
+        BackColor = Color.FromArgb(242, 244, 248);
+
+        var hint = new Label
+        {
+            Text = AppText.Text("import.hint"),
+            AutoSize = false,
+            Bounds = new Rectangle(16, 14, 440, 20),
+            ForeColor = Color.FromArgb(60, 66, 78)
+        };
+
+        input.Bounds = new Rectangle(16, 38, 440, 112);
+        input.Text = clipboardText ?? "";
+
+        error.Bounds = new Rectangle(16, 156, 440, 36);
+        error.Font = new Font("Microsoft YaHei UI", 8.5F);
+
+        var okButton = new Button
+        {
+            Text = AppText.Text("import.ok"),
+            Bounds = new Rectangle(276, 200, 92, 32),
+            DialogResult = DialogResult.None
+        };
+        okButton.Click += (_, _) => Confirm();
+
+        var cancelButton = new Button
+        {
+            Text = AppText.Text("import.cancel"),
+            Bounds = new Rectangle(376, 200, 80, 32),
+            DialogResult = DialogResult.Cancel
+        };
+
+        AcceptButton = okButton;
+        CancelButton = cancelButton;
+        Controls.Add(hint);
+        Controls.Add(input);
+        Controls.Add(error);
+        Controls.Add(okButton);
+        Controls.Add(cancelButton);
+    }
+
+    private void Confirm()
+    {
+        if (!ConnectionCode.TryParse(input.Text, out var host, out var port, out var password))
+        {
+            error.Text = AppText.Text("import.invalid");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            error.Text = AppText.Text("import.needPassword");
+            return;
+        }
+
+        Host = host;
+        Port = port;
+        Password = password;
+        DialogResult = DialogResult.OK;
+        Close();
+    }
+}
