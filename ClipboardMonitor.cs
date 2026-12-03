@@ -182,6 +182,26 @@ internal sealed class ClipboardMonitor : IDisposable
         }
     }
 
+    /// <summary>
+    /// 清空系统剪贴板并把基线归零。归零是必要的：如果只清空内容而留着旧签名，
+    /// 之后再次复制同一段文字会被判定成"没变化"，网络那头就收不到。
+    /// </summary>
+    public bool ClearClipboard()
+    {
+        try
+        {
+            Clipboard.Clear();
+            lastSignature = null;
+            lastSkippedKey = null;
+            return true;
+        }
+        catch
+        {
+            // 剪贴板被别的进程锁住时清不掉；面板记录照旧清，用户再点一次即可。
+            return false;
+        }
+    }
+
     public bool ApplyContent(ClipboardContent content)
     {
         if (content.Signature == lastSignature)

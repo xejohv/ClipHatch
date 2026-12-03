@@ -229,6 +229,35 @@ internal sealed class FileTransferCoordinator : IDisposable
         }
     }
 
+    /// <summary>
+    /// 用户点面板「清空」：撤销所有待接收的 offer、中止进行中的收发，并对端各发一条 cancel，
+    /// 让对面的行跟着消失，而不是留一行幽灵等到 30 分钟超时。
+    /// </summary>
+    public void ClearAllTransfers()
+    {
+        lock (sync)
+        {
+            if (outgoing is { } transfer)
+            {
+                if (!transfer.Accepted)
+                {
+                    Send("cancel", transfer.TransferId, transfer.Target, reason: "cleared by user");
+                }
+                FinishOutgoing(transfer, failure: null);
+            }
+            foreach (var offer in pendingOffers.Values.ToList())
+            {
+                Send("cancel", offer.TransferId, offer.Origin, reason: "cleared by user");
+            }
+            pendingOffers.Clear();
+            foreach (var incomingTransfer in incoming.Values.ToList())
+            {
+                AbortIncoming(incomingTransfer, notifyPeer: true, failure: null);
+            }
+            StopWatchdogIfIdle();
+        }
+    }
+
     public void Dispose()
     {
         lock (sync)

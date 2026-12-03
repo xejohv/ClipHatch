@@ -441,6 +441,19 @@ internal sealed class TrayAppContext : ApplicationContext
             pendingOffers.Remove(transferId);
             shellForm?.RefreshView();
         };
+        shellForm.ClearAll += () =>
+        {
+            // 三件事一起做：系统剪贴板、面板上的记录、所有还没接收/进行中的传输。
+            // 顺序上先撤传输再清列表，避免撤销回调里再往已清空的字典写行。
+            fileTransferCoordinator.ClearAllTransfers();
+            pendingOffers.Clear();
+            history.Clear();
+            PruneHistoryThumbnails();
+            clipboardMonitor.ClearClipboard();
+            status = AppText.Text("status.cleared");
+            UpdateMenu();
+            shellForm?.RefreshView();
+        };
         // 建好句柄但不显示，这样后台刷新还能 Invoke 回 UI 线程。
         _ = shellForm.Handle;
         dockTab = new DockTabForm();

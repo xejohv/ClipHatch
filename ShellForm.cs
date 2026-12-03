@@ -34,7 +34,6 @@ internal sealed class ShellForm : Form
     private readonly ContextMenuStrip menu;
     private readonly Panel body = new BufferPanel { Dock = DockStyle.Fill };
     private readonly System.Windows.Forms.Timer hideTimer = new() { Interval = 100 };
-    private readonly Icon appIcon;
     private DateTime outsideSince = DateTime.MinValue;
     private bool rendering;
     private string lastSignature = string.Empty;
@@ -51,11 +50,12 @@ internal sealed class ShellForm : Form
     public event Action<string>? AcceptFile;
     public event Action<string>? ToggleFilePause;
     public event Action<string>? CancelFile;
+    /// <summary>右上角「清空」：清掉系统剪贴板、面板上的记录，以及所有未接收/进行中的传输。</summary>
+    public event Action? ClearAll;
 
     public ShellForm(ContextMenuStrip source, Icon icon)
     {
         menu = source;
-        appIcon = icon;
         Text = "TailClip";
         Icon = icon;
         ShowInTaskbar = false;
@@ -337,7 +337,11 @@ internal sealed class ShellForm : Form
         IReadOnlyList<PanelTextRow> texts = TextProvider?.Invoke() ?? Array.Empty<PanelTextRow>();
         IReadOnlyList<PanelFileRow> files = FileProvider?.Invoke() ?? Array.Empty<PanelFileRow>();
 
-        var y = AddSection("文本", texts.Count == 0 ? "暂无文本记录" : null, 14, texts.Count);
+        // 顶部只留一个「清空」：删掉品牌头以后面板需要一个轻量的动作入口，
+        // 又不能把标题区搬回来，所以做成右上角一颗无边框的胶囊按钮。
+        body.Controls.Add(ClearAction(8));
+
+        var y = AddSection("文本", texts.Count == 0 ? "暂无文本记录" : null, 38, texts.Count);
         foreach (var row in texts)
         {
             body.Controls.Add(TextRow(row, y));
@@ -401,43 +405,16 @@ internal sealed class ShellForm : Form
         return y + 6;
     }
 
-    private Control Header()
+    private Control ClearAction(int y)
     {
-        var panel = new Panel
+        var button = new Ghost
         {
-            Bounds = new Rectangle(0, 0, PanelWidth, 54),
-            BackColor = Color.Transparent
+            Bounds = new Rectangle(PanelWidth - PadX - 52, y, 52, 22),
+            Text = "清空",
+            Cursor = Cursors.Hand
         };
-        var icon = new PictureBox
-        {
-            Bounds = new Rectangle(PadX, 14, 26, 26),
-            SizeMode = PictureBoxSizeMode.StretchImage,
-            Image = appIcon.ToBitmap(),
-            BackColor = Color.Transparent
-        };
-        var title = new Label
-        {
-            Text = "TailClip",
-            Bounds = new Rectangle(PadX + 36, 11, 170, 24),
-            ForeColor = TextMain,
-            Font = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold, GraphicsUnit.Point),
-            TextAlign = ContentAlignment.MiddleLeft,
-            BackColor = Color.Transparent
-        };
-        var hint = new Label
-        {
-            Text = "剪贴板 · 文件传输",
-            Bounds = new Rectangle(PadX + 36, 31, 180, 16),
-            ForeColor = TextSub,
-            TextAlign = ContentAlignment.MiddleLeft,
-            BackColor = Color.Transparent
-        };
-        var line = new Panel { Bounds = new Rectangle(PadX, 52, InnerWidth, 1), BackColor = Hair };
-        panel.Controls.Add(icon);
-        panel.Controls.Add(title);
-        panel.Controls.Add(hint);
-        panel.Controls.Add(line);
-        return panel;
+        button.Click += (_, _) => ClearAll?.Invoke();
+        return button;
     }
 
     private Control TextRow(PanelTextRow row, int y)
@@ -721,6 +698,42 @@ internal sealed class ShellForm : Form
             }
             TextRenderer.DrawText(e.Graphics, Glyph, new Font("Microsoft YaHei UI", 11F, FontStyle.Bold),
                 ClientRectangle, Fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            hovered = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            hovered = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+    }
+
+    private sealed class Ghost : Panel
+    {
+        public string Text { get; set; } = "";
+        private bool hovered;
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var path = Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Height / 2);
+            if (hovered)
+            {
+                using var fill = new SolidBrush(Color.FromArgb(20, 38, 104, 214));
+                e.Graphics.FillPath(fill, path);
+            }
+            using var pen = new Pen(hovered ? Color.FromArgb(198, 214, 236) : Color.FromArgb(229, 235, 243));
+            e.Graphics.DrawPath(pen, path);
+            TextRenderer.DrawText(e.Graphics, Text, new Font("Microsoft YaHei UI", 8.5F, FontStyle.Regular),
+                ClientRectangle, hovered ? Accent : TextSub,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
 
         protected override void OnMouseEnter(EventArgs e)

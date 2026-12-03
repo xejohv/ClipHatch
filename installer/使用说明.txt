@@ -1,63 +1,35 @@
-TailClip 剪贴板共享 —— 使用说明
-==================================
+TailClip 使用说明
+=================
 
-装了什么
-  1) Tailscale 1.106.1（C:\Program Files\TailClip\Tailscale）
-  2) Clipboard Sync（中文单语版，C:\Program Files\TailClip\ClipboardSync\ClipboardSync.exe）
-     自包含编译，内置 .NET 8 运行时，目标机不需要另装任何运行库
-  3) TailClip 联动守护（tailclip-agent.exe）
+安装了什么
+  C:\Program Files\TailClip\TailClip.exe        主程序（单文件，内置 .NET 8 运行时）
+  C:\Program Files\TailClip\Tailscale\          隧道后端 tailscaled.exe / tailscale.exe / wintun.dll
+  C:\Program Files\TailClip\Assets\             图标
+  安装时会创建 Windows 服务 Tailscale，并建一个 SYSTEM 计划任务 TailClip-StartTailscale，
+  开机把服务重新拉起。面板本身不需要管理员权限。
 
-本版相对官方版的改动
-  · 界面只保留简体中文，删除英文/韩文/日文
-  · 移除 180 天试用期限，程序不会再因到期而退出
-  · 移除自动更新，不会把自己替换回官方版
-  · 新增「自动同步剪贴板里的文件」开关（默认关闭，默认上限 100MB）
+数据放哪
+  %APPDATA%\TailClip\config.json       设备 ID、角色、对端地址、接收目录
+  %APPDATA%\TailClip\log\tailclip.log  运行日志
+  %APPDATA%\TailClip\Received\         收到的文件
 
-联动逻辑
-  守护每 5 秒检测 Tailscale 是否在线（后端 Running 且拿到 100.x 地址）。
-  · 在线 → 自动启动 Clipboard Sync
-  · 掉线 → 自动结束 Clipboard Sync
-  登录 Tailscale 后剪贴板同步自动就绪。
-
-支持什么
-  文字、截图、HTML：始终自动同步，任意两台互粘。
-  文件：需要先打开「自动同步文件」开关，规则见下。
-
-文件同步的三种情况
-  · 总量 ≤ 10MB：任何一台复制，都直接广播给全部在线设备，各端 Ctrl+V 即可。
-  · 总量 > 10MB 且 ≤ 上限：只在「服务端」那台复制时自动分发；
-    客户端复制时程序会提示，请在托盘里手动发送。
-  · 总量 > 上限：一律走托盘手动发送，程序会提示具体大小。
-
-手动发送
-  托盘右键：
-    「发送剪贴板里的 N 个文件」→ 选择目标设备
-    「发送文件…」→ 先选文件，再选目标设备
-  收到方文件落在 %APPDATA%\ClipboardSync\Received\，并自动放进剪贴板。
-
-首次使用
-  1. 装完先登录 Tailscale（管理员 cmd）：
+第一次用
+  1. 登录你的 tailnet（安装已把后端设为 unattended，不再需要官方 GUI 客户端）：
      "C:\Program Files\TailClip\Tailscale\tailscale.exe" up
-  2. 浏览器授权，确认拿到 100.x 地址。
-  3. 打开 Clipboard Sync 托盘 → 设置，选角色：
-     服务端：只设共享密码，页面上会显示「本机地址」，把它和密码告诉其它机器。
-     客户端：填同一个密码 + 服务端的 100.x 地址。
-  4. 服务端那台的防火墙放行 8787/TCP 入站。
+  2. 打开面板 → 配置：一台设成服务端（监听 8787），其余设成客户端，
+     填服务端在 tailnet 里的 100.x 地址与端口。
+  3. 两端都配好后，在任意一台复制文字，对面剪贴板立刻变成同一段文字。
 
-配置
-  C:\ProgramData\TailClip\tailclip.json
-    mode        server / client
-    serverHost  客户端填服务端的 100.x；服务端留空
-    port        8787
-    password    两端必须完全一致
-    intervalSec 守护轮询秒数，默认 5
-  守护每次拉起 Clipboard Sync 前，会把配置派生写入
-  %APPDATA%\ClipboardSync\config.json（含持久化的 DeviceId）。
-
-常见问题
-  · 客户端连不上：先确认服务端在运行、IP 是 100.x、两端密码一致、8787/TCP 已放行。
-  · 大文件很慢：Tailscale 没打通直连时会走 DERP 中继，属正常现象。
-  · 托盘没有设备可选：设备列表来自各端的在线心跳，等几秒或让对方先复制一次内容。
+日常怎么用
+  · 屏幕右缘一条细悬浮条，点一下展开面板；鼠标离开自动收起。托盘图标左键同样能唤出面板。
+  · 文本：自动同步，面板上保留最近 5 条，点一下即放回剪贴板。
+  · 图片、文件：不自动传输。发送端面板出现「大小 · 已发出，等对端接收」，
+    接收端出现「大小 · 点文件名开始接收」；点文件名才开始传，行内显示进度条，
+    传输中点「Ⅱ」暂停、点「×」取消。
+  · 接收完成后弹一条通知，点通知才打开所在文件夹并选中该文件。
+  · 面板右上角「清空」：一次性清空系统剪贴板、面板上的记录，并撤销所有未接收与进行中的传输。
+    撤销会通知对端，对面那一行一起消失；已经落盘的文件不会被删除。
 
 卸载
-  开始菜单 → TailClip → 卸载 TailClip（会停止并删除 Tailscale 服务）。
+  开始菜单 →「卸载 TailClip」，或直接运行 C:\Program Files\TailClip\uninstall.exe。
+  卸载会删掉程序、Tailscale 服务与计划任务；%APPDATA%\TailClip 不动，配置和收到的文件保留。
