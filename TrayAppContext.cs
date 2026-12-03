@@ -733,7 +733,6 @@ internal sealed class TrayAppContext : ApplicationContext
                 dockTab.Visible = false;
                 System.Threading.Thread.Sleep(120);
             }
-            shellForm.PrepareBackdrop();
         }
 
         shellForm.WindowState = FormWindowState.Normal;

@@ -32,7 +32,7 @@ internal sealed class ShellForm : Form
     private const int InnerWidth = PanelWidth - PadX * 2;
 
     private readonly ContextMenuStrip menu;
-    private readonly Panel body = new BufferPanel { Dock = DockStyle.Fill };
+    private readonly BufferPanel body = new BufferPanel { Dock = DockStyle.Fill };
     private readonly System.Windows.Forms.Timer hideTimer = new() { Interval = 100 };
     // 滑入/滑出的补间动画：15ms 一帧，位移带过冲，落位时有一点回弹。
     private readonly System.Windows.Forms.Timer slideTimer = new() { Interval = 15 };
@@ -127,15 +127,19 @@ internal sealed class ShellForm : Form
     {
         try
         {
-            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-            var width = Math.Min(Width + 32, area.Width);
-            var height = Math.Min(Math.Max(Height, 360) + 32, area.Height);
-            var rect = new Rectangle(area.Right - Width - 16, Math.Max(area.Top, Top - 16), width, height);
-            rect.Intersect(area);
+            // 抓一块比面板略大的区域（四周留 48px 余量）并按原位置贴回。
+            // 以前是按「宽度 +32、高度不低于 360、再按 Top-16 推算」抓、再拉伸填满客户区，
+            // 高度一刷新就整块压扁，背后的窗口边框和文字被挤成横向条带、位置也错开。
+            const int Margin = 48;
+            var bounds = Bounds;
+            var rect = Rectangle.Inflate(bounds, Margin, Margin);
+            rect.Intersect(Screen.FromPoint(bounds.Location).Bounds);
             if (rect.Width < 64 || rect.Height < 64)
             {
                 return;
             }
+
+            var offset = new Point(rect.Left - bounds.Left, rect.Top - bounds.Top);
 
             using var shot = new Bitmap(rect.Width, rect.Height);
             using (var graphics = Graphics.FromImage(shot))
@@ -163,14 +167,15 @@ internal sealed class ShellForm : Form
                 graphics.FillRectangle(veil, 0, 0, smallWidth, smallHeight);
             }
 
-            body.BackgroundImage?.Dispose();
-            body.BackgroundImage = glass;
-            body.BackgroundImageLayout = ImageLayout.Stretch;
+            body.Backdrop?.Dispose();
+            body.Backdrop = glass;
+            body.BackdropRect = new Rectangle(offset.X * 6, offset.Y * 6,
+                rect.Width, rect.Height);
             body.Invalidate();
         }
         catch
         {
-            body.BackgroundImage = null;
+            body.Backdrop = null;
             body.Invalidate();
         }
     }
@@ -241,7 +246,10 @@ internal sealed class ShellForm : Form
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
         var y = Math.Min(Math.Max(Top, area.Top + 8), Math.Max(area.Top + 8, area.Bottom - Height - 8));
-        // 先挪到屏外再 Show，否则窗口会先在旧位置闪一帧；StartSlide 只改坐标不管显隐。
+        // 抓底图要在面板到达终点位置时按它自己的矩形抓，所以先把窗口摆到终点（此时还没 Show），
+        // 抓完之后再挪去屏外起滑。
+        Location = new Point(area.Right - Width, y);
+        PrepareBackdrop();
         Location = new Point(area.Right, y);
         if (!Visible)
         {
@@ -872,6 +880,10 @@ internal sealed class ShellForm : Form
 
     private sealed class BufferPanel : Panel
     {
+        /// <summary>磨砂底图（已缩小到 1/6），按 BackdropRect 原样放大回贴，绝不拉伸到整个客户区。</summary>
+        public Bitmap? Backdrop;
+        public Rectangle BackdropRect;
+
         public BufferPanel()
         {
             DoubleBuffered = true;
@@ -883,23 +895,27 @@ internal sealed class ShellForm : Form
         {
             // QQ 式浅色卡面：自上而下由纯白过渡到冷灰蓝，再叠一层极淡的青绿光晕。
             var rect = ClientRectangle;
-            if (BackgroundImage is not null)
+            using (var gradient = new LinearGradientBrush(rect,
+                       Color.FromArgb(255, 255, 255), Color.FromArgb(238, 245, 252),
+                       LinearGradientMode.Vertical))
             {
-                // WinForms 不会替我们画 BackgroundImage（这里重写了 OnPaintBackground），
-                // 先铺磨砂底，再压一层白色薄雾，避免桌面颜色过重影响可读性。
-                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                e.Graphics.DrawImage(BackgroundImage, rect);
-                using var veil = new LinearGradientBrush(rect,
-                    Color.FromArgb(226, 255, 255, 255), Color.FromArgb(234, 238, 246, 252),
-                    LinearGradientMode.Vertical);
-                e.Graphics.FillRectangle(veil, rect);
-            }
-            else
-            {
-                using var gradient = new LinearGradientBrush(rect,
-                    Color.FromArgb(255, 255, 255), Color.FromArgb(238, 245, 252),
-                    LinearGradientMode.Vertical);
                 e.Graphics.FillRectangle(gradient, rect);
+            }
+
+            if (Backdrop is not null)
+            {
+                // 底图按抓取时的位置贴回：缩放比例恒定 6 倍，份量不随面板变高变矮而变化，
+                // 所以内容刷新导致高度变化时，桌面特征不会跟着被压扁错位。
+                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
+                e.Graphics.DrawImage(Backdrop, BackdropRect);
+            }
+
+            using (var veil = new LinearGradientBrush(rect,
+                       Color.FromArgb(226, 255, 255, 255), Color.FromArgb(234, 238, 246, 252),
+                       LinearGradientMode.Vertical))
+            {
+                e.Graphics.FillRectangle(veil, rect);
             }
 
             var glow = new Rectangle(rect.Right - 190, -150, 260, 260);
