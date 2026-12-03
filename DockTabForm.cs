@@ -32,6 +32,19 @@ internal sealed class DockTabForm : Form
 
     private bool hovered;
     private bool panelOpen;
+    // 折叠态只露 SliverWidth 像素的一条边，鼠标扫到就整块平移滑出来，离开再缩回去。
+    private int expandedLeft;
+    private int collapsedLeft;
+    private readonly System.Windows.Forms.Timer glideTimer = new() { Interval = 15 };
+    // 滑出后窗口会离开指针原来的位置，MouseLeave 不一定来；用低频巡检兜住，
+    // 否则会一直停在展开状态。
+    private readonly System.Windows.Forms.Timer hoverWatch = new() { Interval = 100 };
+    private const int SliverWidth = 5;
+    private const int GlideMs = 220;
+    private long glideStartedAt;
+    private int glideFromX;
+    private int glideToX;
+    private bool glideReturning;
     private Color statusColor = Color.FromArgb(200, 145, 20);
     private bool pressed;
     private bool moved;
@@ -57,14 +70,20 @@ internal sealed class DockTabForm : Form
         Controls.Add(glyph);
 
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1024, 768);
-        Left = area.Right - TabWidth - 2;
+        expandedLeft = area.Right - TabWidth - 2;
+        collapsedLeft = area.Right - SliverWidth;
+        Left = collapsedLeft;
         Top = Math.Max(area.Top + 8, LoadSavedTop(area));
         ApplyRegion();
+        glideTimer.Tick += (_, _) => StepGlide();
+        hoverWatch.Tick += (_, _) => VerifyHover();
+        hoverWatch.Start();
 
         foreach (Control control in new Control[] { this, glyph })
         {
             control.MouseEnter += (_, _) => SetHover(true);
-            control.MouseLeave += (_, _) => SetHover(false);
+            // 不接 MouseLeave：窗口自己往左滑时会从指针底下溜走，触发假的离开事件，
+            // 展开动画刚走两帧就被打断。收缩统一交给 VerifyHover 按指针实际位置判。
             control.MouseDown += OnDown;
             control.MouseMove += OnMove;
             control.MouseUp += OnUp;
@@ -109,8 +128,88 @@ internal sealed class DockTabForm : Form
 
     private void SetHover(bool hover)
     {
+        if (hovered == hover)
+        {
+            return;
+        }
         hovered = hover;
+        GlideTo(hover ? expandedLeft : collapsedLeft, expanding: hover);
         Invalidate();
+    }
+
+    private void VerifyHover()
+    {
+        if (!IsHandleCreated || !Visible)
+        {
+            return;
+        }
+        var pointer = Cursor.Position;
+        if (!hovered)
+        {
+            // 折叠时窗口只有 5px，指针擦边而过未必触发 MouseEnter，这里放宽几像素。
+            var strip = new Rectangle(collapsedLeft - 6, Top, SliverWidth + 8, Height);
+            if (strip.Contains(pointer))
+            {
+                SetHover(true);
+            }
+            return;
+        }
+        var keep = Bounds;
+        keep.Inflate(6, 6);
+        if (!keep.Contains(pointer))
+        {
+            SetHover(false);
+        }
+    }
+
+    private void GlideTo(int x, bool expanding)
+    {
+        glideFromX = Left;
+        glideToX = x;
+        glideReturning = expanding;
+        if (glideFromX == glideToX)
+        {
+            return;
+        }
+        glideStartedAt = Environment.TickCount64;
+        glideTimer.Stop();
+        glideTimer.Start();
+    }
+
+    private void StepGlide()
+    {
+        var t = (Environment.TickCount64 - glideStartedAt) / (double)GlideMs;
+        if (t >= 1)
+        {
+            glideTimer.Stop();
+            Left = glideToX;
+            return;
+        }
+        // 滑出来时略微冲过目标几像素再吸住；缩回去一路缓出。
+        var eased = glideReturning ? EaseOutBack(t) : EaseOutCubic(t);
+        Left = glideFromX + (int)Math.Round((glideToX - glideFromX) * eased);
+    }
+
+    private static double EaseOutCubic(double t) => 1 - Math.Pow(1 - t, 3);
+
+    private static double EaseOutBack(double t)
+    {
+        const double c1 = 2.2;
+        var p = t - 1;
+        return 1 + (c1 + 1) * p * p * p + c1 * p * p;
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        // 面板关掉、悬浮条重新出现时一律回到折叠态，别把上次展开的位置带出来。
+        if (Visible)
+        {
+            hovered = false;
+            glideTimer.Stop();
+            Left = collapsedLeft;
+            Invalidate();
+        }
     }
 
     private void OnDown(object? sender, MouseEventArgs e)
@@ -250,6 +349,14 @@ internal sealed class DockTabForm : Form
         {
             using var accent = new SolidBrush(Color.FromArgb(54, 210, 190));
             g.FillRectangle(accent, 0, 15, 3, Height - 30);
+        }
+
+        // 折叠态只露一条边：给它一道细亮线，让人知道这儿能拉出来。
+        if (Left >= collapsedLeft - 1)
+        {
+            using var sliverAccent = new SolidBrush(Color.FromArgb(96, 210, 190));
+            // 折叠时露出的是窗口最左边那一列，亮线必须画在 0 处；画在最右侧会被屏幕裁掉。
+            g.FillRectangle(sliverAccent, 0, 14, 2, Height - 28);
         }
 
         // 右下角状态点：绿=在线 / 黄=重试 / 红=断开。

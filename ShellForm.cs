@@ -34,6 +34,15 @@ internal sealed class ShellForm : Form
     private readonly ContextMenuStrip menu;
     private readonly Panel body = new BufferPanel { Dock = DockStyle.Fill };
     private readonly System.Windows.Forms.Timer hideTimer = new() { Interval = 100 };
+    // 滑入/滑出的补间动画：15ms 一帧，位移带过冲，落位时有一点回弹。
+    private readonly System.Windows.Forms.Timer slideTimer = new() { Interval = 15 };
+    private const int SlideMs = 240;
+    private long slideStartedAt;
+    private int slideFromX;
+    private int slideToX;
+    private int slideY;
+    private bool slideActive;
+    private bool slideClosing;
     private DateTime outsideSince = DateTime.MinValue;
     private bool rendering;
     private string lastSignature = string.Empty;
@@ -73,6 +82,7 @@ internal sealed class ShellForm : Form
         Controls.Add(body);
         FormClosing += OnClosing;
         hideTimer.Tick += (_, _) => CheckAutoHide();
+        slideTimer.Tick += (_, _) => StepSlide();
         ApplyRegion();
         Render();
     }
@@ -226,11 +236,99 @@ internal sealed class ShellForm : Form
         }
     }
 
+    /// <summary>从屏幕右缘滑进来：起手在屏外，末段略微越过目标几像素再吸回去。</summary>
+    public void ShowSliding()
+    {
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        var y = Math.Min(Math.Max(Top, area.Top + 8), Math.Max(area.Top + 8, area.Bottom - Height - 8));
+        // 先挪到屏外再 Show，否则窗口会先在旧位置闪一帧；StartSlide 只改坐标不管显隐。
+        Location = new Point(area.Right, y);
+        if (!Visible)
+        {
+            Show();
+        }
+        StartSlide(fromX: area.Right, toX: area.Right - Width, y: y, closing: false);
+    }
+
+    /// <summary>滑回屏幕右缘之后再真正隐藏；鼠标立刻回来时能原地接住，不用重新滑入。</summary>
+    public void HideSliding()
+    {
+        if (!Visible || slideClosing)
+        {
+            return;
+        }
+        var area = Screen.FromPoint(new Point(Left + Width / 2, Top + Height / 2)).WorkingArea;
+        StartSlide(fromX: Left, toX: area.Right + 4, y: Top, closing: true);
+    }
+
+    public bool IsSliding => slideActive;
+
+    public bool IsClosing => slideClosing;
+
+    /// <summary>收起动画进行到一半又要打开：从当前位置滑回来，别重新抓底图。</summary>
+    public void CancelClosing()
+    {
+        if (!slideClosing)
+        {
+            return;
+        }
+        var area = Screen.FromPoint(new Point(Left, Top)).WorkingArea;
+        StartSlide(fromX: Left, toX: area.Right - Width, y: Top, closing: false);
+    }
+
+    private void StartSlide(int fromX, int toX, int y, bool closing)
+    {
+        slideFromX = fromX;
+        slideToX = toX;
+        slideY = y;
+        slideClosing = closing;
+        slideActive = true;
+        Location = new Point(fromX, y);
+        slideStartedAt = Environment.TickCount64;
+        slideTimer.Stop();
+        slideTimer.Start();
+    }
+
+    private void StepSlide()
+    {
+        var t = (Environment.TickCount64 - slideStartedAt) / (double)SlideMs;
+        if (t >= 1)
+        {
+            slideTimer.Stop();
+            slideActive = false;
+            Location = new Point(slideToX, slideY);
+            if (slideClosing)
+            {
+                slideClosing = false;
+                Hide();
+            }
+            return;
+        }
+
+        var x = slideFromX + (int)Math.Round((slideToX - slideFromX) * EaseOutBack(t));
+        Location = new Point(x, slideY);
+    }
+
+    /// <summary>先冲过目标再回落，幅度约 4%，落位像被磁铁吸住。</summary>
+    private static double EaseOutBack(double t)
+    {
+        const double c1 = 1.1;
+        var p = t - 1;
+        return 1 + (c1 + 1) * p * p * p + c1 * p * p;
+    }
+
     public void ClampToWorkingArea()
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
         var x = Math.Min(Math.Max(Left, area.Left + 8), Math.Max(area.Left + 8, area.Right - Width));
         var y = Math.Min(Math.Max(Top, area.Top + 8), Math.Max(area.Top + 8, area.Bottom - Height - 8));
+        if (slideActive)
+        {
+            slideToX = x;
+            slideY = y;
+            Location = new Point(Left, y);
+            return;
+        }
         Location = new Point(x, y);
     }
 
@@ -263,7 +361,7 @@ internal sealed class ShellForm : Form
         if (e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
-            Hide();
+            HideSliding();
         }
     }
 
@@ -276,6 +374,16 @@ internal sealed class ShellForm : Form
         if (Bounds.Contains(Cursor.Position))
         {
             outsideSince = DateTime.MinValue;
+            // 收起到一半又把鼠标挪回来：就地掉头滑出，别等它藏完再重开。
+            if (slideClosing)
+            {
+                var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+                StartSlide(
+                    fromX: Left,
+                    toX: area.Right - Width,
+                    y: slideY,
+                    closing: false);
+            }
             return;
         }
         // 刚打开的半秒内不判收起：此时鼠标可能还在托盘/悬浮条上，面板才刚滑出来。
@@ -290,7 +398,7 @@ internal sealed class ShellForm : Form
         else if ((DateTime.UtcNow - outsideSince).TotalMilliseconds >= 500)
         {
             outsideSince = DateTime.MinValue;
-            Hide();
+            HideSliding();
         }
     }
 
@@ -610,7 +718,18 @@ internal sealed class ShellForm : Form
             ClientSize = new Size(ClientSize.Width, target);
         }
         var right = area.Right - Width;
-        Location = new Point(right, Math.Max(area.Top + 8, Math.Min(Location.Y, area.Bottom - Height - 8)));
+        var y = Math.Max(area.Top + 8, Math.Min(Location.Y, area.Bottom - Height - 8));
+        if (slideActive)
+        {
+            // 动画中途内容变高：更新终点，别把正在滑的窗口拽回去。
+            slideToX = right;
+            slideY = y;
+            Location = new Point(Left, y);
+        }
+        else
+        {
+            Location = new Point(right, y);
+        }
     }
 
     private void ApplyRegion()

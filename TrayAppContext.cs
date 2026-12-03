@@ -467,9 +467,9 @@ internal sealed class TrayAppContext : ApplicationContext
         dockTab = new DockTabForm();
         dockTab.Toggle += () =>
         {
-            if (shellForm.Visible)
+            if (shellForm.Visible && !shellForm.IsClosing)
             {
-                shellForm.Hide();
+                shellForm.HideSliding();
             }
             else
             {
@@ -717,6 +717,13 @@ internal sealed class TrayAppContext : ApplicationContext
             return;
         }
 
+        if (shellForm.Visible && shellForm.IsClosing)
+        {
+            shellForm.CancelClosing();
+            shellForm.Activate();
+            return;
+        }
+
         if (!shellForm.Visible)
         {
             // 先收悬浮条再抓玻璃底图。悬浮条正好落在面板要覆盖的位置，
@@ -729,10 +736,9 @@ internal sealed class TrayAppContext : ApplicationContext
             shellForm.PrepareBackdrop();
         }
 
-        shellForm.Show();
         shellForm.WindowState = FormWindowState.Normal;
-        // 屏幕分辨率变小或换过显示器后，旧坐标可能已经在屏幕外：先拉回可见区再激活。
-        shellForm.ClampToWorkingArea();
+        // 从屏幕右缘滑入，末段过冲几像素再吸住；换过显示器时 ClampToWorkingArea 由它内部兜住。
+        shellForm.ShowSliding();
         shellForm.Activate();
     }
 
