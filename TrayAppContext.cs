@@ -27,6 +27,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ContextMenuStrip trayMenu;
     private readonly ToolStripMenuItem statusItem;
     private readonly ToolStripMenuItem statusActionItem;
+    private readonly ToolStripMenuItem pauseSyncItem;
     private readonly ToolStripMenuItem configureItem;
     private readonly ToolStripMenuItem exitItem;
 
@@ -153,6 +154,8 @@ internal sealed class TrayAppContext : ApplicationContext
         statusItem = new ToolStripMenuItem(AppText.Format("status.prefix", status)) { Enabled = false };
         statusItem.Tag = PanelHiddenTag;
         statusActionItem = new ToolStripMenuItem(AppText.Text("menu.completeSetup"), null, (_, _) => HandleStatusAction());
+        pauseSyncItem = new ToolStripMenuItem(AppText.Text("menu.pauseSync"), null, (_, _) => ToggleSyncPause());
+        pauseSyncItem.Tag = PanelHiddenTag;
         inputStatusItem = new ToolStripMenuItem(AppText.Text("input.off")) { Enabled = false };
         inputSharingItem = new ToolStripMenuItem(AppText.Text("menu.enableInputSharing"), null, (_, _) => ToggleInputSharing());
         keyEventHudItem = new ToolStripMenuItem(AppText.Text("menu.keyEventHUD"), null, (_, _) => ToggleKeyEventHud());
@@ -303,6 +306,11 @@ internal sealed class TrayAppContext : ApplicationContext
         clipboardMonitor.LocalFilesChanged += paths => OnUi(() =>
         {
             Diag.Write($"local files detected count={paths.Count} first={System.IO.Path.GetFileName(paths[0])}");
+            // 暂停时必须挡在自动重连之前：否则复制一张图就会把暂停状态顶掉。
+            if (isSyncPaused)
+            {
+                return;
+            }
             if (transport is null)
             {
                 RestartTransport();
@@ -665,6 +673,7 @@ internal sealed class TrayAppContext : ApplicationContext
         menu.Items.Add(tailscale.Menu);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(statusItem);
+        menu.Items.Add(pauseSyncItem);
         // 服务端：显示地址端口密码并一键复制；客户端：一键导入这串信息。
         menu.Items.Add(shareConnectionItem);
         menu.Items.Add(importConnectionItem);
@@ -861,15 +870,22 @@ internal sealed class TrayAppContext : ApplicationContext
 
         var needsSetup = !CanStartTransport(config);
         var statusSymbol = needsSetup ? "⚠" : peerCount > 0 ? "●" : transport is null ? "○" : "◌";
-        // 彩色圆点：绿=在线、黄=重试中、红=断开/未就绪。
-        statusItem.ForeColor = needsSetup || transport is null
+        // 彩色圆点：绿=在线、黄=重试中、红=断开/未就绪、灰=手动暂停。
+        statusItem.ForeColor = isSyncPaused
+            ? Color.FromArgb(120, 128, 140)
+            : needsSetup || transport is null
             ? Color.FromArgb(198, 40, 40)
             : peerCount > 0 ? Color.FromArgb(30, 150, 70) : Color.FromArgb(200, 145, 20);
         statusItem.Enabled = true;
-        statusItem.Text = $"● {AppText.Format("status.prefix", status)}";
-        dockTab?.SetStatus(needsSetup || transport is null ? false : peerCount > 0 ? true : null);
-        var tooltip = $"{AppText.Text("app.name")}: {status}";
+        // 暂停期间连接层还会刷新“connected / n 台设备”，这里统一盖成“同步已暂停”，
+        // 免得菜单一行暂停、状态行一行在线，自相矛盾。
+        var shownStatus = isSyncPaused ? AppText.Text("status.syncPaused") : status;
+        statusItem.Text = $"● {AppText.Format("status.prefix", shownStatus)}";
+        dockTab?.SetStatus(isSyncPaused ? null : needsSetup || transport is null ? false : peerCount > 0 ? true : null);
+        var tooltip = $"{AppText.Text("app.name")}: {shownStatus}";
         notifyIcon.Text = tooltip.Length <= 63 ? tooltip : tooltip[..63];
+        pauseSyncItem.Text = AppText.Text(isSyncPaused ? "menu.resumeSync" : "menu.pauseSync");
+        pauseSyncItem.Checked = isSyncPaused;
         statusActionItem.Visible = !isSyncPaused && (needsSetup || transport is null);
         statusActionItem.Text = AppText.Text(needsSetup ? "menu.completeSetup" : "menu.reconnect");
 
@@ -1797,6 +1813,10 @@ internal sealed class TrayAppContext : ApplicationContext
                 metaImage.DataBase64 = Convert.ToBase64String(decoded.Payload);
                 OnUi(() =>
                 {
+                    if (isSyncPaused)
+                    {
+                        return;
+                    }
                     var content = ClipboardContent.FromMessage(meta);
                     if (content is not null && clipboardMonitor.ApplyContent(content))
                     {
@@ -1859,6 +1879,13 @@ internal sealed class TrayAppContext : ApplicationContext
         if (message?.Type != "file" || message.Origin == config.DeviceId)
         {
             Diag.Write($"file drop: type/origin filter origin={message?.Origin} self={config.DeviceId}");
+            return;
+        }
+
+        // 暂停同步：文件 offer 不再登记到面板，避免“有点东西等你接收”的打扰。
+        if (isSyncPaused)
+        {
+            Diag.Write($"file drop: paused kind={message.Kind}");
             return;
         }
         // 文件 offer 走广播（Target 为空）；accept/chunk/ack 才是点对点，必须核对自己是不是目标。
@@ -2335,18 +2362,33 @@ internal sealed class TrayAppContext : ApplicationContext
         UpdateMenu();
     }
 
-    private void ToggleTransport()
+    /// 右键“暂停同步/恢复同步”：只闸住应用层的收发，隧道和连接都留着，
+    /// 恢复时立即可用，不必等 Tailscale 和 TCP 重新握手。
+    private void ToggleSyncPause()
     {
-        if (transport is null)
+        isSyncPaused = !isSyncPaused;
+        Diag.Write($"sync paused={isSyncPaused}");
+        if (isSyncPaused)
         {
-            isSyncPaused = false;
+            status = AppText.Text("status.syncPaused");
+        }
+        else if (transport is null)
+        {
+            // 暂停期间配置被改坏或连接掉光时，恢复动作顺便把传输重建起来。
             RestartTransport();
+            return;
         }
         else
         {
-            isSyncPaused = true;
-            StopTransport();
+            status = AppText.Text("status.syncResumed");
         }
+
+        notifyIcon.ShowBalloonTip(
+            3000,
+            AppText.Text("app.name"),
+            AppText.Text(isSyncPaused ? "status.syncPaused" : "status.syncResumed"),
+            ToolTipIcon.None);
+        UpdateMenu();
     }
 
     private const string RunRegistryKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -2407,6 +2449,12 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private bool Publish(ClipboardContent content, bool recordHistory = true)
     {
+        // 暂停同步时本机复制不上行，也不进历史，避免面板上出现一堆“发不出去”的记录。
+        if (isSyncPaused)
+        {
+            return false;
+        }
+
         // 文本走 JSON 立即同步；图片和文件已在 ClipboardMonitor 里改走 offer + 分块通道，
         // 只有用户在对端点了那行才真正传输，所以这里只会遇到文本。
         if (!SendEncrypted(content.ToMessage(config.DeviceId)))
@@ -2607,6 +2655,12 @@ internal sealed class TrayAppContext : ApplicationContext
         }
 
         if (message?.Type != "clipboard" || message.Origin == config.DeviceId)
+        {
+            return;
+        }
+
+        // 暂停同步：对端来的内容一律不落本机剪贴板，也不弹通知。
+        if (isSyncPaused)
         {
             return;
         }
