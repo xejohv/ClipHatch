@@ -183,6 +183,8 @@ internal sealed class DockTabForm : Form
         {
             glideTimer.Stop();
             Left = glideToX;
+            // 折叠态在最左边画的那道亮线是画在客户区里的，滑出后不重绘就会跟着露出来。
+            Invalidate();
             return;
         }
         // 滑出来时略微冲过目标几像素再吸住；缩回去一路缓出。
