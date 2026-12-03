@@ -45,7 +45,8 @@ internal sealed class KeyEventHudForm : Form
         BackColor = Color.FromArgb(24, 24, 28);
         Opacity = 0.88;
         DoubleBuffered = true;
-        Width = HudWidth;
+        // 这里只给宽度定个上限，实际宽高在 Reposition 里按 DPI 算。
+        Width = Dpi.Px(this, HudWidth);
         Reposition();
     }
 
@@ -77,22 +78,28 @@ internal sealed class KeyEventHudForm : Form
 
     private void Reposition()
     {
-        var height = HudPadding * 2 + LineHeight * (lines.Count + 1);
+        // 文字是字体渲染出来的，物理像素会随 DPI 变大；底色框、边距必须一起放大，
+        // 否则 125% 下最后几列字会被窗口边缘切掉。
+        var padding = Dpi.Px(this, HudPadding);
+        var width = Dpi.Px(this, HudWidth);
+        var margin = Dpi.Px(this, ScreenMargin);
+        var height = padding * 2 + LineHeight * (lines.Count + 1);
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
-        Bounds = new Rectangle(area.Right - HudWidth - ScreenMargin, area.Bottom - height - ScreenMargin, HudWidth, height);
+        Bounds = new Rectangle(area.Right - width - margin, area.Bottom - height - margin, width, height);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
         var g = e.Graphics;
-        var y = HudPadding;
+        var padding = Dpi.Px(this, HudPadding);
+        var y = padding;
         TextRenderer.DrawText(g, AppText.Text("hud.keyEvents.title"), boldFont,
-            new Point(HudPadding, y), Color.FromArgb(170, 170, 180));
+            new Point(padding, y), Color.FromArgb(170, 170, 180));
         foreach (var (time, direction, detail) in lines)
         {
             y += LineHeight;
-            var x = HudPadding;
+            var x = padding;
             TextRenderer.DrawText(g, time, font, new Point(x, y), Color.FromArgb(140, 140, 150));
             x += TextRenderer.MeasureText(time + "  ", font).Width;
             var (label, color) = direction switch
@@ -103,7 +110,7 @@ internal sealed class KeyEventHudForm : Form
             };
             TextRenderer.DrawText(g, label, boldFont, new Point(x, y), color);
             x += TextRenderer.MeasureText("  ⇢ INJ  ", boldFont).Width;
-            TextRenderer.DrawText(g, detail, font, new Rectangle(x, y, Width - x - HudPadding, LineHeight),
+            TextRenderer.DrawText(g, detail, font, new Rectangle(x, y, Width - x - padding, LineHeight),
                 Color.White, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
     }

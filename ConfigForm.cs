@@ -45,6 +45,10 @@ internal sealed class ConfigForm : Form
         MinimizeBox = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterScreen;
+        // 对话框交给 WinForms 自己的 DPI 缩放：TableLayoutPanel 的绝对行列、Dock 高度、
+        // 控件字体都会按当前 DPI 等比放大，不必逐个改坐标。
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(500, 620);
         MinimumSize = new Size(500, 620);
 

@@ -22,6 +22,9 @@ internal sealed class UpdateHistoryForm : Form
     {
         Text = AppText.Text("updates.historyTitle");
         StartPosition = FormStartPosition.CenterScreen;
+        // 同样交给 WinForms 按 DPI 放大：列表、工具栏、列宽都在一起缩。
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new Size(720, 480);
         Size = new Size(860, 580);
         ShowIcon = false;

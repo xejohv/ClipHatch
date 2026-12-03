@@ -72,6 +72,9 @@ Section "TailClip 核心" SecCore
   SetOutPath "$INSTDIR"
   ; 旧版把主程序塞在 ClipboardSync 子目录里，改名后必须清掉，否则会留下两个入口
   RMDir /r "$INSTDIR\ClipboardSync"
+  ; 旧版在 HKCU Run 里留过一条 "Clipboard Sync" 自启动，指向上面这个已经不存在的目录，
+  ; 开机只会静默失败。换版时顺手删掉，别让它继续挂在启动项里。
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Clipboard Sync"
 
   SetOutPath "$INSTDIR"
   File "..\stage\icon.ico"

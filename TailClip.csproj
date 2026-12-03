@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationIcon>Assets\tailclip.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>TailClip</AssemblyName>
     <Version>1.0</Version>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>

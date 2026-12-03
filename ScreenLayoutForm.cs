@@ -22,6 +22,10 @@ internal sealed class ScreenLayoutForm : Form
         FormBorderStyle = FormBorderStyle.Sizable;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterScreen;
+        // 对话框交给 WinForms 自己的 DPI 缩放：TableLayoutPanel 的绝对行列、Dock 高度、
+        // 控件字体都会按当前 DPI 等比放大，不必逐个改坐标。
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(700, 540);
         MinimumSize = new Size(620, 480);
 
@@ -653,7 +657,7 @@ internal sealed class ScreenLayoutCanvas : Panel
         var boundingWidth = Math.Max(maxX - minX, 1);
         var boundingHeight = Math.Max(maxY - minY, 1);
 
-        const float padding = 24f;
+        var padding = (float)Dpi.Px(DeviceDpi / 96f, 24);
         var availableWidth = Math.Max(Width - padding * 2, 1);
         var availableHeight = Math.Max(Height - padding * 2, 1);
         var scale = Math.Min(availableWidth / boundingWidth, availableHeight / boundingHeight);

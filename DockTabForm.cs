@@ -40,6 +40,12 @@ internal sealed class DockTabForm : Form
     // 否则会一直停在展开状态。
     private readonly System.Windows.Forms.Timer hoverWatch = new() { Interval = 100 };
     private const int SliverWidth = 5;
+    // 设计尺寸（96 DPI）与运行尺寸：高 DPI 下 ClientSize、图标、折叠宽度都要按比例放大，
+    // 否则 PerMonitorV2 声明之后窗口仍然是 46 像素，图标却按 1.25 倍字体放大，显得挤。
+    private float scale = 1f;
+    private int tabWidth = TabWidth;
+    private int tabHeight = TabHeight;
+    private int sliverWidth = SliverWidth;
     private const int GlideMs = 220;
     private long glideStartedAt;
     private int glideFromX;
@@ -61,19 +67,26 @@ internal sealed class DockTabForm : Form
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(TabWidth, TabHeight);
+        _ = Handle; // 先建句柄，DeviceDpi 才是这台显示器真实的 DPI
+        scale = Dpi.Factor(this);
+        tabWidth = Dpi.Px(scale, TabWidth);
+        tabHeight = Dpi.Px(scale, TabHeight);
+        sliverWidth = Dpi.Px(scale, SliverWidth);
+        ClientSize = new Size(tabWidth, tabHeight);
         BackColor = TabBack;
         DoubleBuffered = true;
         Cursor = Cursors.Hand;
 
+        glyph.Size = new Size(Dpi.Px(scale, 30), Dpi.Px(scale, 30));
+        glyph.Location = new Point(Dpi.Px(scale, 8), Dpi.Px(scale, 8));
         glyph.Image = LoadGlyph();
         Controls.Add(glyph);
 
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1024, 768);
-        expandedLeft = area.Right - TabWidth - 2;
-        collapsedLeft = area.Right - SliverWidth;
+        expandedLeft = area.Right - tabWidth - Dpi.Px(scale, 2);
+        collapsedLeft = area.Right - sliverWidth;
         Left = collapsedLeft;
-        Top = Math.Max(area.Top + 8, LoadSavedTop(area));
+        Top = Math.Max(area.Top + Dpi.Px(scale, 8), LoadSavedTop(area));
         ApplyRegion();
         glideTimer.Tick += (_, _) => StepGlide();
         hoverWatch.Tick += (_, _) => VerifyHover();
@@ -90,7 +103,7 @@ internal sealed class DockTabForm : Form
         }
     }
 
-    private static Image LoadGlyph()
+    private Image LoadGlyph()
     {
         try
         {
@@ -106,7 +119,7 @@ internal sealed class DockTabForm : Form
         {
             // 图标加载失败不致命：悬浮条仍可点。
         }
-        return new Bitmap(28, 28);
+        return new Bitmap(Dpi.Px(scale, 28), Dpi.Px(scale, 28));
     }
 
     public void SetStatus(bool? online)
@@ -143,11 +156,13 @@ internal sealed class DockTabForm : Form
         {
             return;
         }
+        SyncDpi();
         var pointer = Cursor.Position;
         if (!hovered)
         {
             // 折叠时窗口只有 5px，指针擦边而过未必触发 MouseEnter，这里放宽几像素。
-            var strip = new Rectangle(collapsedLeft - 6, Top, SliverWidth + 8, Height);
+            var strip = new Rectangle(collapsedLeft - Dpi.Px(scale, 6), Top,
+                sliverWidth + Dpi.Px(scale, 8), Height);
             if (strip.Contains(pointer))
             {
                 SetHover(true);
@@ -155,11 +170,34 @@ internal sealed class DockTabForm : Form
             return;
         }
         var keep = Bounds;
-        keep.Inflate(6, 6);
+        keep.Inflate(Dpi.Px(scale, 6), Dpi.Px(scale, 6));
         if (!keep.Contains(pointer))
         {
             SetHover(false);
         }
+    }
+
+    /// <summary>屏幕 DPI 变了（换屏、改缩放）就按新比例重排；平时什么都不做。</summary>
+    private void SyncDpi()
+    {
+        var factor = Dpi.Factor(this);
+        if (Math.Abs(factor - scale) < 0.01f)
+        {
+            return;
+        }
+        scale = factor;
+        tabWidth = Dpi.Px(scale, TabWidth);
+        tabHeight = Dpi.Px(scale, TabHeight);
+        sliverWidth = Dpi.Px(scale, SliverWidth);
+        ClientSize = new Size(tabWidth, tabHeight);
+        glyph.Size = new Size(Dpi.Px(scale, 30), Dpi.Px(scale, 30));
+        glyph.Location = new Point(Dpi.Px(scale, 8), Dpi.Px(scale, 8));
+        var area = Screen.FromControl(this).WorkingArea;
+        expandedLeft = area.Right - tabWidth - Dpi.Px(scale, 2);
+        collapsedLeft = area.Right - sliverWidth;
+        Left = hovered ? expandedLeft : collapsedLeft;
+        ApplyRegion();
+        Invalidate();
     }
 
     private void GlideTo(int x, bool expanding)
@@ -233,12 +271,13 @@ internal sealed class DockTabForm : Form
             return;
         }
         var delta = Cursor.Position.Y - pressCursor.Y;
-        if (Math.Abs(delta) > 3)
+        if (Math.Abs(delta) > Dpi.Px(scale, 3))
         {
             moved = true;
         }
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-        var target = Math.Clamp(pressTop + delta, area.Top + 8, area.Bottom - Height - 8);
+        var target = Math.Clamp(pressTop + delta, area.Top + Dpi.Px(scale, 8),
+            area.Bottom - Height - Dpi.Px(scale, 8));
         Top = target;
     }
 
@@ -262,7 +301,7 @@ internal sealed class DockTabForm : Form
     private static string StatePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TailClip", "dock.json");
 
-    private static int LoadSavedTop(Rectangle area)
+    private int LoadSavedTop(Rectangle area)
     {
         try
         {
@@ -272,7 +311,8 @@ internal sealed class DockTabForm : Form
                 using var document = JsonDocument.Parse(json);
                 if (document.RootElement.TryGetProperty("top", out var top))
                 {
-                    return Math.Clamp(top.GetInt32(), area.Top + 8, area.Bottom - TabHeight - 8);
+                    return Math.Clamp(top.GetInt32(), area.Top + Dpi.Px(scale, 8),
+                        area.Bottom - tabHeight - Dpi.Px(scale, 8));
                 }
             }
         }
@@ -297,10 +337,28 @@ internal sealed class DockTabForm : Form
         }
     }
 
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        scale = Dpi.Factor(this);
+        tabWidth = Dpi.Px(scale, TabWidth);
+        tabHeight = Dpi.Px(scale, TabHeight);
+        sliverWidth = Dpi.Px(scale, SliverWidth);
+        ClientSize = new Size(tabWidth, tabHeight);
+        glyph.Size = new Size(Dpi.Px(scale, 30), Dpi.Px(scale, 30));
+        glyph.Location = new Point(Dpi.Px(scale, 8), Dpi.Px(scale, 8));
+        var area = Screen.FromControl(this).WorkingArea;
+        expandedLeft = area.Right - tabWidth - Dpi.Px(scale, 2);
+        collapsedLeft = area.Right - sliverWidth;
+        Left = hovered ? expandedLeft : collapsedLeft;
+        ApplyRegion();
+        Invalidate();
+    }
+
     private void ApplyRegion()
     {
         using var path = new GraphicsPath();
-        const int radius = 10;
+        var radius = Dpi.Px(scale, 10);
         var rect = new Rectangle(0, 0, Width, Height);
         path.AddArc(rect.Left, rect.Top, radius, radius, 180, 90);
         path.AddArc(rect.Right - radius, rect.Top, radius, radius, 270, 90);
@@ -316,7 +374,7 @@ internal sealed class DockTabForm : Form
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
         using var path = new GraphicsPath();
-        const int radius = 11;
+        var radius = Dpi.Px(scale, 11);
         path.AddArc(rect.Left, rect.Top, radius, radius, 180, 90);
         path.AddArc(rect.Right - radius, rect.Top, radius, radius, 270, 90);
         path.AddArc(rect.Right - radius, rect.Bottom - radius, radius, radius, 0, 90);
@@ -332,13 +390,14 @@ internal sealed class DockTabForm : Form
         }
 
         // 顶部一道极淡的高光，让深色底看起来有厚度。
-        using (var gloss = new LinearGradientBrush(new Rectangle(0, 0, Width, 18),
+        var glossHeight = Dpi.Px(scale, 18);
+        using (var gloss = new LinearGradientBrush(new Rectangle(0, 0, Width, glossHeight),
                    Color.FromArgb(28, 255, 255, 255), Color.FromArgb(0, 255, 255, 255),
                    LinearGradientMode.Vertical))
         {
             var clip = g.Clip;
             g.SetClip(path, CombineMode.Intersect);
-            g.FillRectangle(gloss, 0, 0, Width, 18);
+            g.FillRectangle(gloss, 0, 0, Width, glossHeight);
             g.Clip = clip;
         }
 
@@ -350,7 +409,8 @@ internal sealed class DockTabForm : Form
         if (panelOpen)
         {
             using var accent = new SolidBrush(Color.FromArgb(54, 210, 190));
-            g.FillRectangle(accent, 0, 15, 3, Height - 30);
+            g.FillRectangle(accent, 0, Dpi.Px(scale, 15), Dpi.Px(scale, 3),
+                Height - Dpi.Px(scale, 30));
         }
 
         // 折叠态只露一条边：给它一道细亮线，让人知道这儿能拉出来。
@@ -358,13 +418,16 @@ internal sealed class DockTabForm : Form
         {
             using var sliverAccent = new SolidBrush(Color.FromArgb(96, 210, 190));
             // 折叠时露出的是窗口最左边那一列，亮线必须画在 0 处；画在最右侧会被屏幕裁掉。
-            g.FillRectangle(sliverAccent, 0, 14, 2, Height - 28);
+            g.FillRectangle(sliverAccent, 0, Dpi.Px(scale, 14), Dpi.Px(scale, 2),
+                Height - Dpi.Px(scale, 28));
         }
 
         // 右下角状态点：绿=在线 / 黄=重试 / 红=断开。
         using (var dot = new SolidBrush(statusColor))
         {
-            g.FillEllipse(dot, Width - 15, Height - 15, 7, 7);
+            var dotSize = Dpi.Px(scale, 7);
+            g.FillEllipse(dot, Width - dotSize - Dpi.Px(scale, 8),
+                Height - dotSize - Dpi.Px(scale, 8), dotSize, dotSize);
         }
     }
 

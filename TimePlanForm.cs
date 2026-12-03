@@ -26,6 +26,10 @@ internal sealed class TimePlanForm : Form
         MinimizeBox = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterScreen;
+        // 对话框交给 WinForms 自己的 DPI 缩放：TableLayoutPanel 的绝对行列、Dock 高度、
+        // 控件字体都会按当前 DPI 等比放大，不必逐个改坐标。
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(940, 460);
         MinimumSize = new Size(780, 420);
 
@@ -184,8 +188,11 @@ internal sealed class TimePlanGrid : Panel
     public static readonly Color PreventColor = Color.FromArgb(0x2D, 0x7D, 0xD2);
     public static readonly Color AllowColor = Color.FromArgb(0xE3, 0xE3, 0xE6);
 
-    private const int DayLabelWidth = 52;
-    private const int HourLabelHeight = 20;
+    // 设计尺寸；真正绘制时按 DPI 放大，否则 125% 下左侧星期标签会被截字。
+    private const int DayLabelWidthDesign = 52;
+    private const int HourLabelHeightDesign = 20;
+    private int DayLabelWidth => Dpi.Px(this, DayLabelWidthDesign);
+    private int HourLabelHeight => Dpi.Px(this, HourLabelHeightDesign);
 
     public event Action<SleepTimePlan>? PlanChanged;
 

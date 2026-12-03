@@ -51,6 +51,10 @@ internal sealed class ShellForm : Form
     // 不再要求"鼠标曾经进入过面板"（旧 armed 逻辑的毛病：从悬浮条/托盘唤出后
     // 指针没落在面板内，armed 永远是 false，于是永远不收）。
     private DateTime shownAt = DateTime.MinValue;
+    // 面板布局仍按 96 DPI 的数值书写，展示前整棵子树再按 DPI 缩放；
+    // PerMonitorV2 下系统不再替我们放大窗口，所以这一步必须自己做。
+    private float scale = 1f;
+    private int lastNeeded = 320;
 
     public Func<IReadOnlyList<PanelTextRow>>? TextProvider { get; set; }
     public Func<IReadOnlyList<PanelFileRow>>? FileProvider { get; set; }
@@ -71,13 +75,15 @@ internal sealed class ShellForm : Form
         TopMost = true;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(PanelWidth, 320);
+        _ = Handle; // 先建句柄，DeviceDpi 才是真实 DPI
+        scale = Dpi.Factor(this);
+        ClientSize = new Size(Dpi.Px(scale, PanelWidth), Dpi.Px(scale, 320));
         BackColor = PageBack;
         DoubleBuffered = true;
         Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
 
         var area = (Screen.PrimaryScreen ?? Screen.FromPoint(Point.Empty)).WorkingArea;
-        Location = new Point(area.Right - Width, area.Top + 40);
+        Location = new Point(area.Right - Width, area.Top + Dpi.Px(scale, 40));
 
         Controls.Add(body);
         FormClosing += OnClosing;
@@ -474,6 +480,7 @@ internal sealed class ShellForm : Form
 
         body.ResumeLayout(true);
         rendering = false;
+        Dpi.ScaleTree(body, scale);
         FitToHeight(y + 12);
         ApplyRegion();
     }
@@ -720,13 +727,17 @@ internal sealed class ShellForm : Form
     private void FitToHeight(int needed)
     {
         var area = Screen.FromControl(this).WorkingArea;
-        var target = Math.Min(Math.Max(needed, 140), area.Height - 80);
+        lastNeeded = needed;
+        var neededPx = Dpi.Px(scale, needed);
+        var target = Math.Min(Math.Max(neededPx, Dpi.Px(scale, 140)),
+            area.Height - Dpi.Px(scale, 80));
         if (Math.Abs(ClientSize.Height - target) > 2)
         {
             ClientSize = new Size(ClientSize.Width, target);
         }
         var right = area.Right - Width;
-        var y = Math.Max(area.Top + 8, Math.Min(Location.Y, area.Bottom - Height - 8));
+        var y = Math.Max(area.Top + Dpi.Px(scale, 8),
+            Math.Min(Location.Y, area.Bottom - Height - Dpi.Px(scale, 8)));
         if (slideActive)
         {
             // 动画中途内容变高：更新终点，别把正在滑的窗口拽回去。
@@ -740,10 +751,20 @@ internal sealed class ShellForm : Form
         }
     }
 
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        // 面板被拖到 DPI 不同的屏幕上：按新屏幕的比例重新算尺寸、重排内容。
+        base.OnDpiChanged(e);
+        scale = Dpi.Factor(this);
+        ClientSize = new Size(Dpi.Px(scale, PanelWidth), ClientSize.Height);
+        Render();
+        ApplyRegion();
+    }
+
     private void ApplyRegion()
     {
         // 贴屏右缘：左侧圆角，右侧直角，避免圆角被屏幕裁掉后出现一圈锯齿。
-        using var path = RoundedLeft(new Rectangle(0, 0, Width, Height), Corner);
+        using var path = RoundedLeft(new Rectangle(0, 0, Width, Height), Dpi.Px(scale, Corner));
         Region = new Region(path);
     }
 
@@ -762,7 +783,7 @@ internal sealed class ShellForm : Form
         base.OnPaint(e);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         using var pen = new Pen(Border);
-        using var path = RoundedLeft(new Rectangle(0, 0, Width - 1, Height - 1), Corner);
+        using var path = RoundedLeft(new Rectangle(0, 0, Width - 1, Height - 1), Dpi.Px(scale, Corner));
         e.Graphics.DrawPath(pen, path);
     }
 

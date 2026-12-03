@@ -33,6 +33,10 @@ internal sealed class ImportForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         ShowInTaskbar = false;
+        // 对话框交给 WinForms 自己的 DPI 缩放：TableLayoutPanel 的绝对行列、Dock 高度、
+        // 控件字体都会按当前 DPI 等比放大，不必逐个改坐标。
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(472, 252);
         Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
         BackColor = Color.FromArgb(242, 244, 248);
