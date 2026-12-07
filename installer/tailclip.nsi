@@ -4,7 +4,7 @@ Unicode true
 !include "x64.nsh"
 
 !define APPNAME "TailClip"
-!define VERSION "1.0"
+!define VERSION "1.1"
 !define PUBLISHER "TailClip"
 
 Name "${APPNAME}"
@@ -14,7 +14,7 @@ InstallDirRegKey HKLM "Software\${APPNAME}" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "1.0.0.0"
+VIProductVersion "1.1.0.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "${APPNAME} - Tailscale 与剪贴板/文件同步一体化客户端"

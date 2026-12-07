@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -257,6 +258,9 @@ internal sealed class TrayAppContext : ApplicationContext
         });
         fileTransferCoordinator.FilesReceived += (paths, totalBytes) => OnUi(() =>
         {
+            deliveredPaths = paths.Where(path => File.Exists(path) || Directory.Exists(path)).ToArray();
+            receivePercent = -1;
+            RefreshDockSignal();
             if (paths.Count == 1 && paths[0].EndsWith(".png", StringComparison.OrdinalIgnoreCase)
                 && Path.GetFileName(paths[0]).StartsWith("clipboard-", StringComparison.OrdinalIgnoreCase))
             {
@@ -293,6 +297,8 @@ internal sealed class TrayAppContext : ApplicationContext
         });
         fileTransferCoordinator.ReceiveProgress += (transferId, percent) => OnUi(() =>
         {
+            receivePercent = percent;
+            RefreshDockSignal();
             if (!pendingOffers.TryGetValue(transferId, out var row) || row.Completed)
             {
                 return;
@@ -300,6 +306,13 @@ internal sealed class TrayAppContext : ApplicationContext
             row.Percent = percent;
             row.Started = true;
             shellForm?.SetProgress(transferId, percent);
+        });
+        fileTransferCoordinator.SlotFailed += reason => OnUi(() =>
+        {
+            dockTab.FlashFailure();
+            status = AppText.Format("status.fileTransferFailed", reason);
+            UpdateMenu();
+            notifyIcon.ShowBalloonTip(5000, AppText.Text("app.name"), status, ToolTipIcon.Warning);
         });
         fileTransferCoordinator.TransferCompleted += (transferId, paths, totalBytes) => OnUi(() =>
         {
@@ -316,8 +329,15 @@ internal sealed class TrayAppContext : ApplicationContext
                 shellForm?.RefreshView();
             }
         });
+        fileTransferCoordinator.SendProgress += percent => OnUi(() =>
+        {
+            sendPercent = percent;
+            RefreshDockSignal();
+        });
         fileTransferCoordinator.OutgoingFinished += transferId => OnUi(() =>
         {
+            sendPercent = -1;
+            RefreshDockSignal();
             // 对端收完了，本机"已发出"那一行也一起收掉。
             if (pendingOffers.Remove("out-" + transferId))
             {
@@ -341,11 +361,8 @@ internal sealed class TrayAppContext : ApplicationContext
             {
                 return;
             }
-            var sentId = fileTransferCoordinator.SendFiles(paths, "", "");
-            if (sentId is not null)
-            {
-                TrackOutgoingFiles(paths, sentId);
-            }
+            // 文件不再自动同步：复制文件只在本机剪贴板里待着，
+            // 要送到别的机器必须显式投送（拖到悬浮条选设备）。
         });
 
         // Periodically re-broadcasts our own hello (so peers keep our LastSeen fresh even when we
@@ -487,29 +504,13 @@ internal sealed class TrayAppContext : ApplicationContext
         // 建好句柄但不显示，这样后台刷新还能 Invoke 回 UI 线程。
         _ = shellForm.Handle;
         dockTab = new DockTabForm();
-        dockTab.Toggle += () =>
-        {
-            if (shellForm.Visible && !shellForm.IsClosing)
-            {
-                shellForm.HideSliding();
-            }
-            else
-            {
-                ShowPanel();
-            }
-        };
+        // 左键只有一件事：领取。没有待领取时什么也不做，绝不退化成"打开某某"。
+        dockTab.Claim += () => ClaimDelivered();
+        // 拖到边上：先在指针处列出设备，选定哪台就往哪台投，不再广播给所有人。
+        dockTab.Dropped += paths => ShowTransferTargets(paths);
         // 悬浮条右键就地弹托盘菜单：同一套菜单、同一份勾选状态，不另维护一份精简版。
         dockTab.ContextMenuRequested += point => ShowDockMenu(point);
         ApplyDockVisibility();
-        shellForm.VisibleChanged += (_, _) =>
-        {
-            // 面板打开时让出右下角：面板贴屏右缘，悬浮条收起；面板关闭后悬浮条再出现。
-            if (dockTab is not null)
-            {
-                dockTab.SetPanelOpen(shellForm.Visible);
-                dockTab.Visible = !shellForm.Visible && !config.HideDockTab;
-            }
-        };
         ListenForActivate();
         tailscale.Anchor = shellForm;
         tailscale.StateChanged += () => shellForm.RefreshView();
@@ -700,7 +701,7 @@ internal sealed class TrayAppContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(tailscale.Menu);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(pauseSyncItem);
+        menu.Items.Add(pauseTextItem);
         // 服务端：显示地址端口密码并一键复制；客户端：一键导入这串信息。
         menu.Items.Add(shareConnectionItem);
         menu.Items.Add(importConnectionItem);
@@ -727,7 +728,7 @@ internal sealed class TrayAppContext : ApplicationContext
                         continue;
                     }
 
-                    uiContext.Post(_ => ShowPanel(), null);
+                    uiContext.Post(_ => ClaimDelivered(), null);
                 }
             });
         }
@@ -746,7 +747,7 @@ internal sealed class TrayAppContext : ApplicationContext
         {
             return;
         }
-        var show = !config.HideDockTab && !shellForm.Visible;
+        var show = !config.HideDockTab;
         if (show && !dockTab.Visible)
         {
             dockTab.Show();
@@ -858,10 +859,10 @@ internal sealed class TrayAppContext : ApplicationContext
             return;
         }
 
-        // 左键：叫回面板；右键：弹快捷菜单。两种入口，两套用法，不互相干扰。
+        // 托盘左键和悬浮条左键做同一件事：领取眼前那一条。右键才弹菜单。
         if (e.Button == MouseButtons.Left)
         {
-            ShowPanel();
+            ClaimDelivered();
             return;
         }
 
@@ -1026,7 +1027,7 @@ internal sealed class TrayAppContext : ApplicationContext
         var rows = new List<(string Id, string Name, string Address, string Tag)>();
         if (!isServer)
         {
-            rows.Add((config.DeviceId, Environment.MachineName,
+            rows.Add((config.DeviceId, LocalDeviceName,
                 NetworkAddress.LocalLanIPv4Address() ?? "-", AppText.Text("device.localTag")));
         }
         foreach (var device in inputDevices.Values
@@ -1073,19 +1074,8 @@ internal sealed class TrayAppContext : ApplicationContext
                 ForeColor = PeerOnlineColor
             };
             item.ToolTipText = $"{row.Name}  {row.Address}";
-            item.Click += (_, _) =>
-            {
-                try
-                {
-                    Clipboard.SetText(row.Address);
-                    status = AppText.Format("status.addressCopied", row.Address);
-                    UpdateMenu();
-                }
-                catch (Exception)
-                {
-                    // 剪贴板被别的程序占用时静默失败，不打断菜单操作。
-                }
-            };
+            // 投送是定向的，菜单里点一台设备就是"发给它"：选完文件立刻发，不再让人手抄地址。
+            item.Click += (_, _) => PickAndSend(row.Id, row.Name);
             peersItem.DropDownItems.Add(item);
         }
     }
@@ -1235,6 +1225,11 @@ internal sealed class TrayAppContext : ApplicationContext
     /// One entry per online peer: files go to exactly the device the user picks, never to every
     /// peer at once. The parent item is grayed out while the clipboard holds no sendable files,
     /// and names the copied file otherwise.
+    /// 自己这台在别的机器上显示成什么名字。没自定义就退回计算机名。
+    private string LocalDeviceName => string.IsNullOrWhiteSpace(config.DeviceName)
+        ? Environment.MachineName
+        : config.DeviceName.Trim();
+
     private string EffectiveControlDeviceId => string.IsNullOrWhiteSpace(config.ControlDeviceId)
         ? config.DeviceId
         : config.ControlDeviceId!;
@@ -1242,7 +1237,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private InputDeviceMenuDevice LocalInputDevice => new()
     {
         Id = config.DeviceId,
-        Name = Environment.MachineName,
+        Name = LocalDeviceName,
         Address = NetworkAddress.LocalLanIPv4Address(),
         Role = config.Mode == SyncMode.Server ? "server" : "client",
         InputEnabled = config.InputSharingEnabled,
@@ -1376,7 +1371,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private Dictionary<string, string> DeviceDisplayNames()
     {
-        var names = new Dictionary<string, string> { [config.DeviceId] = Environment.MachineName };
+        var names = new Dictionary<string, string> { [config.DeviceId] = LocalDeviceName };
         foreach (var device in inputDevices.Values)
         {
             names[device.Id] = device.BaseTitle;
@@ -2266,7 +2261,145 @@ internal sealed class TrayAppContext : ApplicationContext
     private void ApplyStorageSettings()
     {
         clipboardMonitor.ReceiveRoot = config.ReceiveRoot;
-        fileTransferCoordinator.SetReceiveRoot(config.ReceiveRoot);
+        // 投送模式：文件不再落到用户配置的接收目录，统一进内部缓存。
+        // 单槽位——新任务进来顶掉旧的，所以这块目录永远只有一条。
+        fileTransferCoordinator.SetReceiveRoot(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TailClip", "cache"));
+        fileTransferCoordinator.AutoAccept = true;
+    }
+
+    /// 缓存里已落地、还没被领走的那一条。领取后清空，灯回静默。
+    private string[]? deliveredPaths;
+    private int sendPercent = -1;
+    private int receivePercent = -1;
+
+    /// 一颗灯承载三种状态：发送进度 > 接收进度 > 待领取 > 静默。发送优先，因为那是主动动作。
+    private void RefreshDockSignal()
+    {
+        if (sendPercent >= 0)
+        {
+            dockTab.SetSignal(DockTabForm.Signal.Landing, sendPercent / 100f);
+        }
+        else if (receivePercent >= 0)
+        {
+            dockTab.SetSignal(DockTabForm.Signal.Landing, receivePercent / 100f);
+        }
+        else if (deliveredPaths is { Length: > 0 })
+        {
+            dockTab.SetSignal(DockTabForm.Signal.Pending);
+        }
+        else
+        {
+            dockTab.SetSignal(DockTabForm.Signal.Silent);
+        }
+    }
+
+    /// <summary>拖到悬浮条之后：列出这台能投送的目标，点哪台就发哪台。</summary>
+    private void ShowTransferTargets(string[] files)
+    {
+        var menu = new ContextMenuStrip { Renderer = new PeerRowRenderer() };
+        var candidates = inputDevices.Values
+            .Where(item => item.Id != config.DeviceId)
+            .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        if (candidates.Count == 0)
+        {
+            menu.Items.Add(new ToolStripMenuItem(AppText.Text("menu.noOnlineDevice")) { Enabled = false });
+        }
+        foreach (var device in candidates)
+        {
+            var name = string.IsNullOrWhiteSpace(device.Name) ? AppText.Text("device.unknown") : device.Name;
+            var item = new ToolStripMenuItem($"●  {name}")
+            {
+                ForeColor = PeerOnlineColor,
+                Tag = device.Id
+            };
+            // 点击时菜单正在关闭，直接在回调里干活会撞上已被释放的菜单；先排队再做。
+            var targetId = device.Id;
+            var targetName = name;
+            item.Click += (_, _) => dockTab.BeginInvoke(new Action(() => SendToDevice(files, targetId, targetName)));
+            menu.Items.Add(item);
+        }
+        menu.Closed += (_, _) =>
+        {
+            dockTab.SetMenuOpen(false);
+            // 关闭回调里立刻 Dispose 会让菜单自身的收尾代码访问到已释放对象，延后一拍再扔。
+            var closing = menu;
+            dockTab.BeginInvoke(new Action(() => closing.Dispose()));
+        };
+        dockTab.SetMenuOpen(true);
+        menu.Show(Cursor.Position);
+    }
+
+    private void PickAndSend(string target, string targetName)
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Multiselect = true,
+            Title = AppText.Text("menu.pickFiles"),
+            CheckFileExists = true
+        };
+        if (dialog.ShowDialog() != DialogResult.OK || dialog.FileNames.Length == 0)
+        {
+            return;
+        }
+        SendToDevice(dialog.FileNames, target, targetName);
+    }
+
+    private void SendToDevice(string[] files, string target, string targetName)
+    {
+        if (transport is null)
+        {
+            RestartTransport();
+        }
+        if (transport is null)
+        {
+            status = AppText.Format("status.fileTransferFailed", "-");
+            UpdateMenu();
+            return;
+        }
+        var sentId = fileTransferCoordinator.SendFiles(files.ToList(), target, targetName);
+        if (sentId is not null)
+        {
+            sendPercent = 0;
+            RefreshDockSignal();
+            TrackOutgoingFiles(files, sentId);
+        }
+    }
+
+    /// <summary>悬浮条左键：把待领取的那一项放进剪贴板，用户随后在目标目录直接粘。</summary>
+    private void ClaimDelivered()
+    {
+        var paths = deliveredPaths;
+        if (paths is null || paths.Length == 0)
+        {
+            return;
+        }
+        try
+        {
+            var list = new StringCollection();
+            foreach (var path in paths)
+            {
+                if (File.Exists(path) || Directory.Exists(path))
+                {
+                    list.Add(path);
+                }
+            }
+            if (list.Count == 0)
+            {
+                deliveredPaths = null;
+                dockTab.SetSignal(DockTabForm.Signal.Silent);
+                return;
+            }
+            Clipboard.SetFileDropList(list);
+            deliveredPaths = null;
+            dockTab.SetSignal(DockTabForm.Signal.Silent);
+            Diag.Write($"dock claim items={list.Count}");
+        }
+        catch (Exception ex)
+        {
+            Diag.Write($"dock claim failed: {ex.Message}");
+        }
     }
 
     private void ChooseReceiveDirectory()
@@ -3054,7 +3187,7 @@ internal sealed class TrayAppContext : ApplicationContext
         // Resolved before taking the lock: interface enumeration can take hundreds of
         // milliseconds, and the receive thread needs this same lock to inject every remote
         // mouse event — computing it under the lock froze the cursor on each heartbeat.
-        var deviceName = Environment.MachineName;
+        var deviceName = LocalDeviceName;
         var deviceAddress = NetworkAddress.LocalLanIPv4Address();
         InputMessage hello;
         lock (inputCoordinatorLock)
@@ -3077,7 +3210,7 @@ internal sealed class TrayAppContext : ApplicationContext
             Origin = config.DeviceId,
             Kind = "config",
             Role = config.Mode == SyncMode.Server ? "server" : "client",
-            DeviceName = Environment.MachineName,
+            DeviceName = LocalDeviceName,
             DeviceAddress = NetworkAddress.LocalLanIPv4Address(),
             ControlDeviceId = EffectiveControlDeviceId,
             ControlDeviceAuto = config.ControlDeviceAuto,

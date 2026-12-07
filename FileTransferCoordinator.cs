@@ -16,7 +16,7 @@ internal sealed class FileTransferCoordinator : IDisposable
 {
     public const int ChunkBytes = 1024 * 1024;
     private const int WindowChunks = 4;
-    private const int MaxFilesPerTransfer = 200;
+    private const int MaxFilesPerTransfer = 5000;
     private static readonly TimeSpan InactivityTimeout = TimeSpan.FromSeconds(30);
 
     public event Action<FileTransferMessage>? MessageReady;
@@ -37,12 +37,17 @@ internal sealed class FileTransferCoordinator : IDisposable
     public event Action<string>? OfferWithdrawn;
     /// <summary>本机发出的传输结束（对方收完或被取消），面板要把"已发出"那一行收掉。</summary>
     public event Action<string>? OutgoingFinished;
+    /// <summary>落地失败（磁盘满、校验不过、写盘被拒），悬浮条的灯要停下来并说明原因。</summary>
+    public event Action<string>? SlotFailed;
+    /// <summary>本机往外投送的进度（0-100），悬浮条用它画那条明暗进度。</summary>
+    public event Action<int>? SendProgress;
 
     private readonly object sync = new();
     private string deviceId = "";
     private string receiveRoot = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TailClip", "Received");
     private OutgoingTransfer? outgoing;
+    private bool autoAccept;
     private readonly Dictionary<string, IncomingTransfer> incoming = [];
     private readonly Dictionary<string, PendingOffer> pendingOffers = [];
     private static readonly TimeSpan OfferTimeout = TimeSpan.FromMinutes(30);
@@ -105,6 +110,13 @@ internal sealed class FileTransferCoordinator : IDisposable
 
     /// Must be called before any transfer so replies (accept/ack/done) carry this device's id as
     /// their origin — the receiver side speaks first the moment an offer arrives.
+    /// <summary>投送模式：收到就收，不再等用户点接收；缓存只留最近一次，新的进来顶掉旧的。</summary>
+    public bool AutoAccept
+    {
+        get { lock (sync) { return autoAccept; } }
+        set { lock (sync) { autoAccept = value; } }
+    }
+
     public void Configure(string deviceId)
     {
         lock (sync)
@@ -143,20 +155,53 @@ internal sealed class FileTransferCoordinator : IDisposable
             }
 
             var files = new List<(string Path, FileTransferFileInfo Info)>();
-            foreach (var path in paths.Take(MaxFilesPerTransfer))
+            var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in paths)
             {
-                if (!File.Exists(path))
+                if (files.Count >= MaxFilesPerTransfer)
                 {
-                    StatusChanged?.Invoke(AppText.Text("status.folderUnsupported"));
-                    return null;
+                    break;
                 }
-                var name = SafeFileName(Path.GetFileName(path), $"clipboard-file-{files.Count + 1}");
-                files.Add((path, new FileTransferFileInfo { Name = name, Size = new FileInfo(path).Length }));
+                var info = File.Exists(path) ? new FileInfo(path) : null;
+                var isDir = info is null && Directory.Exists(path);
+                if (info is null && !isDir)
+                {
+                    continue;
+                }
+                var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var rootName = SafeFileName(Path.GetFileName(trimmed), $"clipboard-file-{files.Count + 1}");
+                if (!roots.Add(rootName))
+                {
+                    continue;
+                }
+                if (info is not null)
+                {
+                    files.Add((path, new FileTransferFileInfo
+                    {
+                        Name = rootName,
+                        RelativePath = rootName,
+                        Size = info.Length
+                    }));
+                    continue;
+                }
+                // 文件夹：先落一个目录项，保证空目录也能在对端出现，再递归收文件。
+                files.Add((path, new FileTransferFileInfo
+                {
+                    Name = rootName,
+                    RelativePath = rootName,
+                    IsDirectory = true
+                }));
+                CollectFolder(path, rootName, files);
             }
             if (files.Count == 0)
             {
                 StatusChanged?.Invoke(AppText.Text("status.copyFilesFirst"));
                 return null;
+            }
+            if (files.Count >= MaxFilesPerTransfer)
+            {
+                // 不静默截断：超出上限时明确说一声，否则用户会以为整包都过去了。
+                StatusChanged?.Invoke(AppText.Format("status.fileTooMany", MaxFilesPerTransfer));
             }
 
             var transfer = new OutgoingTransfer
@@ -324,6 +369,13 @@ internal sealed class FileTransferCoordinator : IDisposable
             }
 
             var file = transfer.Files[transfer.FileIndex];
+            if (file.Info.IsDirectory)
+            {
+                // 目录本身没有内容，只宣告这一条完成，接收端据此建出空目录。
+                Send("fileDone", transfer.TransferId, transfer.Target, fileIndex: transfer.FileIndex, sha256: EmptyDigest);
+                transfer.FileIndex++;
+                continue;
+            }
             try
             {
                 if (transfer.Stream is null)
@@ -398,6 +450,7 @@ internal sealed class FileTransferCoordinator : IDisposable
             return;
         }
         transfer.LastReportedPercent = percent;
+        SendProgress?.Invoke(percent);
         StatusChanged?.Invoke(AppText.Format("status.fileSendProgress", transfer.TargetName, percent));
     }
 
@@ -440,6 +493,13 @@ internal sealed class FileTransferCoordinator : IDisposable
         };
         pendingOffers[message.TransferId] = offer;
         StartWatchdogIfNeeded();
+        if (autoAccept)
+        {
+            pendingOffers.Remove(offer.TransferId);
+            SupersedeSlot(offer.TransferId);
+            StartIncoming(offer.TransferId, offer.Origin, offer.Files, offer.TotalBytes);
+            return;
+        }
         OfferReceived?.Invoke(offer);
     }
 
@@ -531,7 +591,10 @@ internal sealed class FileTransferCoordinator : IDisposable
 
     private void StartIncoming(string transferId, string origin, List<FileTransferFileInfo> files, long totalBytes)
     {
-        var directory = receiveRoot;
+        // 投送模式每次收一个独立子目录，顶掉旧任务时删的是它自己，不会误伤上一次的缓存。
+        var directory = autoAccept
+            ? Path.Combine(receiveRoot, transferId[..Math.Min(8, transferId.Length)])
+            : receiveRoot;
         try
         {
             Directory.CreateDirectory(directory);
@@ -542,23 +605,45 @@ internal sealed class FileTransferCoordinator : IDisposable
             return;
         }
 
-        // Sanitize names up front, de-duplicating collisions so two offered "a.txt" entries don't
-        // silently stream into one file - and so a new transfer never overwrites one already on disk.
-        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var sanitized = files.Select((file, index) =>
+        // 按相对路径逐段清洗：同一目录下的同名文件靠相对路径区分，不再被去重挤成一条。
+        // 顶层目录若与磁盘上已有的重名，整体改名，保证这次投送不会盖掉上一次的东西。
+        var rootRenames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var sanitized = new List<FileTransferFileInfo>(files.Count);
+        for (var index = 0; index < files.Count; index++)
         {
-            var name = SafeFileName(file.Name, $"clipboard-file-{index + 1}");
-            var candidate = name;
-            var counter = 2;
-            while (seenNames.Contains(candidate) || File.Exists(Path.Combine(directory, candidate)))
+            var file = files[index];
+            var relative = string.IsNullOrEmpty(file.RelativePath) ? file.Name : file.RelativePath;
+            var segments = relative
+                .Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)
+                .Select(segment => SafeSegment(segment, $"clipboard-file-{index + 1}"))
+                .ToList();
+            if (segments.Count == 0)
             {
-                var extension = Path.GetExtension(name);
-                var stem = Path.GetFileNameWithoutExtension(name);
-                candidate = $"{stem} ({counter++}){extension}";
+                continue;
             }
-            seenNames.Add(candidate);
-            return new FileTransferFileInfo { Name = candidate, Size = file.Size };
-        }).ToList();
+            var root = segments[0];
+            if (!rootRenames.TryGetValue(root, out var finalRoot))
+            {
+                finalRoot = root;
+                var counter = 2;
+                while (Directory.Exists(Path.Combine(directory, finalRoot))
+                    || File.Exists(Path.Combine(directory, finalRoot)))
+                {
+                    var extension = Path.GetExtension(root);
+                    var stem = Path.GetFileNameWithoutExtension(root);
+                    finalRoot = $"{stem} ({counter++}){extension}";
+                }
+                rootRenames[root] = finalRoot;
+            }
+            segments[0] = finalRoot;
+            sanitized.Add(new FileTransferFileInfo
+            {
+                Name = segments[^1],
+                RelativePath = string.Join('/', segments),
+                IsDirectory = file.IsDirectory,
+                Size = file.Size
+            });
+        }
 
         var transfer = new IncomingTransfer
         {
@@ -642,6 +727,37 @@ internal sealed class FileTransferCoordinator : IDisposable
         }
 
         var file = transfer.Files[transfer.FileIndex];
+        if (file.IsDirectory)
+        {
+            try
+            {
+                Directory.CreateDirectory(PathFor(transfer, transfer.FileIndex));
+            }
+            catch (Exception ex)
+            {
+                AbortIncoming(transfer, notifyPeer: true, failure: ex.Message);
+                return;
+            }
+            if (message.Sha256 is { } directoryDigest
+                && !directoryDigest.Equals(EmptyDigest, StringComparison.OrdinalIgnoreCase))
+            {
+                AbortIncoming(transfer, notifyPeer: true, failure: "checksum mismatch");
+                return;
+            }
+            NoteWritten(transfer, PathFor(transfer, transfer.FileIndex));
+            transfer.FileIndex++;
+            transfer.BytesWrittenOfCurrentFile = 0;
+            transfer.LastActivity = DateTimeOffset.UtcNow;
+            if (transfer.FileIndex == transfer.Files.Count)
+            {
+                incoming.Remove(transfer.TransferId);
+                StopWatchdogIfIdle();
+                Send("done", transfer.TransferId, transfer.Origin);
+                TransferCompleted?.Invoke(transfer.TransferId, transfer.WrittenPaths, transfer.TotalBytes);
+                FilesReceived?.Invoke(transfer.WrittenPaths, transfer.TotalBytes);
+            }
+            return;
+        }
         try
         {
             // A zero-byte file arrives as a bare fileDone with no preceding chunk; materialize it.
@@ -695,12 +811,87 @@ internal sealed class FileTransferCoordinator : IDisposable
         }
     }
 
+    private static string PathFor(IncomingTransfer transfer, int index)
+    {
+        var item = transfer.Files[index];
+        var relative = string.IsNullOrEmpty(item.RelativePath) ? item.Name : item.RelativePath;
+        return LongPath(Path.Combine(transfer.Directory, relative.Replace('/', Path.DirectorySeparatorChar)));
+    }
+
     private FileStream OpenNextFile(IncomingTransfer transfer)
     {
-        var path = Path.Combine(transfer.Directory, transfer.Files[transfer.FileIndex].Name);
+        var path = PathFor(transfer, transfer.FileIndex);
+        var parent = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(parent))
+        {
+            Directory.CreateDirectory(parent);
+        }
         var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        transfer.WrittenPaths.Add(path);
+        NoteWritten(transfer, path);
         return stream;
+    }
+
+    /// 剪贴板里该放的是顶层那一项（单个文件，或整个文件夹），不是里面的每一个文件。
+    private void NoteWritten(IncomingTransfer transfer, string path)
+    {
+        var item = transfer.Files[transfer.FileIndex];
+        var relative = string.IsNullOrEmpty(item.RelativePath) ? "" : item.RelativePath;
+        var root = relative.Length == 0
+            ? path
+            : Path.Combine(transfer.Directory, relative.Split('/')[0]);
+        if (!transfer.WrittenPaths.Contains(root, StringComparer.OrdinalIgnoreCase))
+        {
+            transfer.WrittenPaths.Add(root);
+        }
+    }
+
+    private static string LongPath(string path)
+    {
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            return path;
+        }
+        return path.Length > 240 && Path.IsPathFullyQualified(path) ? @"\\?\" + path : path;
+    }
+
+    /// 单槽位：新任务进来，把在途的旧任务连同缓存一起丢掉。删不掉的（正在被资源管理器复制）
+    /// 就留着，Windows 自己会拒绝删除，下次进来再清。
+    private void SupersedeSlot(string keepTransferId)
+    {
+        foreach (var existing in incoming.Values.ToList())
+        {
+            if (existing.TransferId != keepTransferId)
+            {
+                AbortIncoming(existing, notifyPeer: true, failure: "superseded");
+            }
+        }
+        try
+        {
+            if (!Directory.Exists(receiveRoot))
+            {
+                return;
+            }
+            foreach (var entry in Directory.GetFileSystemEntries(receiveRoot))
+            {
+                try
+                {
+                    if (Directory.Exists(entry))
+                    {
+                        Directory.Delete(entry, recursive: true);
+                    }
+                    else
+                    {
+                        File.Delete(entry);
+                    }
+                }
+                catch
+                {
+                }
+            }
+        }
+        catch
+        {
+        }
     }
 
     private void ReportReceiveProgress(IncomingTransfer transfer)
@@ -742,6 +933,10 @@ internal sealed class FileTransferCoordinator : IDisposable
         if (failure is not null)
         {
             StatusChanged?.Invoke(AppText.Format("status.fileTransferFailed", failure));
+            if (autoAccept && failure != "superseded")
+            {
+                SlotFailed?.Invoke(failure);
+            }
         }
         StopWatchdogIfIdle();
     }
@@ -825,6 +1020,75 @@ internal sealed class FileTransferCoordinator : IDisposable
             Reason = reason,
             SentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0
         });
+    }
+
+    /// 空内容的 SHA-256。目录条目本身没有字节，用它的摘要占位，接收端据此判定"这条不是文件"。
+    private static readonly string EmptyDigest =
+        Convert.ToHexString(SHA256.HashData(Array.Empty<byte>())).ToLowerInvariant();
+
+    /// 递归展开一个文件夹：跳过 junction 与符号链接（否则可能顺着系统链接把整个用户目录拖进来），
+    /// 保留相对路径，空目录单独记一条，保证过去之后目录结构是完整的。
+    private static void CollectFolder(string root, string rootName, List<(string Path, FileTransferFileInfo Info)> files)
+    {
+        var pending = new Stack<(string Directory, string Relative)>();
+        pending.Push((root, rootName));
+        while (pending.Count > 0 && files.Count < MaxFilesPerTransfer)
+        {
+            var (directory, relative) = pending.Pop();
+            string[] children;
+            try
+            {
+                children = Directory.GetFileSystemEntries(directory);
+            }
+            catch
+            {
+                continue;
+            }
+            foreach (var child in children)
+            {
+                if (files.Count >= MaxFilesPerTransfer)
+                {
+                    return;
+                }
+                var childName = Path.GetFileName(child);
+                var childRelative = relative + "/" + childName;
+                try
+                {
+                    var attributes = File.GetAttributes(child);
+                    if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        continue;
+                    }
+                    if ((attributes & FileAttributes.Directory) != 0)
+                    {
+                        files.Add((child, new FileTransferFileInfo
+                        {
+                            Name = childName,
+                            RelativePath = childRelative,
+                            IsDirectory = true
+                        }));
+                        pending.Push((child, childRelative));
+                        continue;
+                    }
+                    files.Add((child, new FileTransferFileInfo
+                    {
+                        Name = childName,
+                        RelativePath = childRelative,
+                        Size = new FileInfo(child).Length
+                    }));
+                }
+                catch
+                {
+                    // 没权限或被占用：跳过这一个，不让整单失败。
+                }
+            }
+        }
+    }
+
+    private static string SafeSegment(string? segment, string fallback)
+    {
+        var name = SafeFileName(segment, fallback);
+        return name is "" or "." or ".." ? fallback : name;
     }
 
     private static string SafeFileName(string? name, string fallback)

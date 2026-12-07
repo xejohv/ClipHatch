@@ -75,6 +75,10 @@ internal static class Program
         AppMigration.RunOnce();
         Diag.Write($"app start pid={Environment.ProcessId} exe={Application.ExecutablePath}");
 
+        // 托盘程序不该因为某个回调抛异常就整个消失：记日志、继续跑。
+        Application.ThreadException += (_, e) => Diag.Write($"ui exception: {e.Exception}");
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Diag.Write($"fatal: {e.ExceptionObject}");
+
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.Run(new TrayAppContext());

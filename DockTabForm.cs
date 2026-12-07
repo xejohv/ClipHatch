@@ -61,7 +61,26 @@ internal sealed class DockTabForm : Form
     private int pressTop;
 
     /// <summary>点击（非拖动）时触发。</summary>
-    public event Action? Toggle;
+    /// 左键单击：领取。没有待领取时上层直接忽略，悬浮条自己不做第二件事。
+    public event Action? Claim;
+    /// 文件或文件夹被拖到这条边上：交上层弹设备列表，选定后投送。
+    public event Action<string[]>? Dropped;
+
+    public enum Signal
+    {
+        /// 没有待领取，也不在传：灯固定亮度。
+        Silent,
+        /// 有待领取：呼吸。
+        Pending,
+        /// 正在落盘：亮区从下往上长，并急促快闪。
+        Landing
+    }
+
+    private Signal signal = Signal.Silent;
+    private float progress;
+    private double phase;
+    private int flashLeft;
+    private readonly System.Windows.Forms.Timer signalTimer = new() { Interval = 30 };
 
     /// <summary>右键时触发，参数是屏幕坐标；由外面决定弹什么菜单。</summary>
     public event Action<Point>? ContextMenuRequested;
@@ -88,11 +107,25 @@ internal sealed class DockTabForm : Form
         glyph.Image = LoadGlyph();
         Controls.Add(glyph);
 
+        // 拖入即落点：FileDrop 认文件和文件夹，能不能传由上层判断。
+        AllowDrop = true;
+        DragEnter += (_, e) => BeginDrop(e);
+        DragOver += (_, e) => BeginDrop(e);
+        DragLeave += (_, _) => VerifyHover();
+        DragDrop += (_, e) =>
+        {
+            if (e.Data?.GetData(DataFormats.FileDrop) is string[] paths && paths.Length > 0)
+            {
+                Dropped?.Invoke(paths);
+            }
+        };
+
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1024, 768);
         Top = Math.Max(area.Top + Dpi.Px(scale, 8), LoadSavedTop(area));
         ApplyGeometry(false);
         ApplyRegion();
         glideTimer.Tick += (_, _) => StepGlide();
+        signalTimer.Tick += (_, _) => StepSignal();
         hoverWatch.Tick += (_, _) => VerifyHover();
         hoverWatch.Start();
 
@@ -103,6 +136,7 @@ internal sealed class DockTabForm : Form
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             glideTimer.Stop();
             hoverWatch.Stop();
+            signalTimer.Stop();
         };
 
         foreach (Control control in new Control[] { this, glyph })
@@ -144,6 +178,70 @@ internal sealed class DockTabForm : Form
             null => Color.FromArgb(222, 168, 50)
         };
         Invalidate();
+    }
+
+    /// 灯的状态：待领取呼吸、落盘快闪带进度；只有这两种情况才开动画定时器，静止时不占 CPU。
+    public void SetSignal(Signal value, float percent = 0f)
+    {
+        var next = value == Signal.Landing ? Math.Clamp(percent, 0f, 1f) : 0f;
+        if (signal == value && Math.Abs(progress - next) < 0.004f)
+        {
+            return;
+        }
+        signal = value;
+        progress = next;
+        PumpSignal();
+        Invalidate();
+    }
+
+    /// 落地失败：红闪三下再回静默，具体原因由上层弹一次气泡说明。
+    public void FlashFailure()
+    {
+        flashLeft = 6;
+        PumpSignal();
+        Invalidate();
+    }
+
+    private void PumpSignal()
+    {
+        var run = signal != Signal.Silent || flashLeft > 0;
+        if (run && !signalTimer.Enabled)
+        {
+            signalTimer.Start();
+        }
+        else if (!run && signalTimer.Enabled)
+        {
+            signalTimer.Stop();
+            phase = 0;
+        }
+    }
+
+    private void StepSignal()
+    {
+        phase += 0.035;
+        if (flashLeft > 0)
+        {
+            flashLeft--;
+            if (flashLeft == 0)
+            {
+                PumpSignal();
+            }
+        }
+        Invalidate();
+    }
+
+    private void BeginDrop(DragEventArgs e)
+    {
+        if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true)
+        {
+            // 拖着东西靠近右缘就先把边滑出来，否则 5px 的落点根本瞄不准。
+            SetHover(true);
+            e.Effect = DragDropEffects.Copy;
+        }
+        else
+        {
+            e.Effect = DragDropEffects.None;
+        }
     }
 
     public void SetPanelOpen(bool open)
@@ -383,9 +481,10 @@ internal sealed class DockTabForm : Form
         {
             SaveTop();
         }
-        else
+        else if (signal != Signal.Landing)
         {
-            Toggle?.Invoke();
+            // 落盘期间单击直接忽略：还没落地，领了也没东西可粘。
+            Claim?.Invoke();
         }
     }
 
@@ -501,13 +600,39 @@ internal sealed class DockTabForm : Form
                 Height - Dpi.Px(scale, 30));
         }
 
-        // 折叠态只露一条边：给它一道细亮线，让人知道这儿能拉出来。
-        if (Left >= collapsedLeft - 1)
+        // 灯：折叠时就是露出的那条边，滑出时仍在同一位置，两种形态下都能看见。
+        // 颜色只表示连接状态，明暗与长度表示投送状态，两者不抢同一层语义。
+        var barTop = Dpi.Px(scale, 14);
+        var barHeight = Height - Dpi.Px(scale, 28);
+        var barWidth = Dpi.Px(scale, 2);
+        var barColor = Color.FromArgb(96, 210, 190);
+        var alpha = 96;
+        var litHeight = barHeight;
+        switch (signal)
         {
-            using var sliverAccent = new SolidBrush(Color.FromArgb(96, 210, 190));
-            // 折叠时露出的是窗口最左边那一列，亮线必须画在 0 处；画在最右侧会被屏幕裁掉。
-            g.FillRectangle(sliverAccent, 0, Dpi.Px(scale, 14), Dpi.Px(scale, 2),
-                Height - Dpi.Px(scale, 28));
+            case Signal.Pending:
+                // 呼吸：约两秒一个来回，最暗到三分之一，最亮到满。
+                alpha = (int)(90 + 145 * (0.5 + 0.5 * Math.Sin(phase * 0.95)));
+                break;
+            case Signal.Landing:
+                // 落盘：亮区从下往上长，同时急促快闪，像网线口在传数据。
+                litHeight = Math.Max(barWidth, (int)(barHeight * progress));
+                alpha = (int)(phase * 8) % 2 == 0 ? 235 : 105;
+                using (var rest = new SolidBrush(Color.FromArgb(34, 96, 210, 190)))
+                {
+                    g.FillRectangle(rest, 0, barTop, barWidth, barHeight);
+                }
+                break;
+        }
+        if (flashLeft > 0)
+        {
+            barColor = flashLeft % 2 == 0 ? Color.FromArgb(214, 84, 70) : Color.FromArgb(120, 34, 18);
+            alpha = 220;
+            litHeight = barHeight;
+        }
+        using (var bar = new SolidBrush(Color.FromArgb(alpha, barColor)))
+        {
+            g.FillRectangle(bar, 0, barTop + (barHeight - litHeight), barWidth, litHeight);
         }
 
         // 右下角状态点：绿=在线 / 黄=重试 / 红=断开。

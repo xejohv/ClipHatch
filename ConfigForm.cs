@@ -31,6 +31,7 @@ internal sealed class ConfigForm : Form
     private readonly ComboBox altModifierBox = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly ComboBox metaModifierBox = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly TextBox receiveDirBox = new();
+    private readonly TextBox deviceNameBox = new();
     private string clientHostDraft = "";
 
     public AppConfig Config { get; private set; }
@@ -121,10 +122,11 @@ internal sealed class ConfigForm : Form
             Dock = DockStyle.Top,
             Padding = new Padding(12),
             ColumnCount = 2,
-            RowCount = 9
+            RowCount = 10
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 70));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
@@ -135,15 +137,16 @@ internal sealed class ConfigForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
 
-        AddRow(layout, 0, AppText.Text("settings.mode"), modeBox);
-        AddRow(layout, 1, AppText.Text("settings.host"), BuildHostControl());
-        AddRow(layout, 2, AppText.Text("settings.port"), portBox);
-        AddRow(layout, 3, AppText.Text("settings.password"), BuildPasswordControl());
-        AddRow(layout, 4, AppText.Text("settings.encryption"), encryptTransportBox);
-        AddRow(layout, 5, AppText.Text("settings.input"), inputSharingBox);
-        AddRow(layout, 6, AppText.Text("settings.scroll"), reverseScrollBox);
-        AddRow(layout, 7, AppText.Text("settings.modifierKeys"), BuildModifierMapControl());
-        AddRow(layout, 8, AppText.Text("settings.receiveDir"), BuildReceiveDirControl());
+        AddRow(layout, 0, AppText.Text("settings.deviceName"), BuildDeviceNameControl());
+        AddRow(layout, 1, AppText.Text("settings.mode"), modeBox);
+        AddRow(layout, 2, AppText.Text("settings.host"), BuildHostControl());
+        AddRow(layout, 3, AppText.Text("settings.port"), portBox);
+        AddRow(layout, 4, AppText.Text("settings.password"), BuildPasswordControl());
+        AddRow(layout, 5, AppText.Text("settings.encryption"), encryptTransportBox);
+        AddRow(layout, 6, AppText.Text("settings.input"), inputSharingBox);
+        AddRow(layout, 7, AppText.Text("settings.scroll"), reverseScrollBox);
+        AddRow(layout, 8, AppText.Text("settings.modifierKeys"), BuildModifierMapControl());
+        AddRow(layout, 9, AppText.Text("settings.receiveDir"), BuildReceiveDirControl());
 
         var buttons = new FlowLayoutPanel
         {
@@ -237,6 +240,15 @@ internal sealed class ConfigForm : Form
         box.Margin = new Padding(0, 2, 0, 2);
         panel.Controls.Add(labelControl, 0, row);
         panel.Controls.Add(box, 1, row);
+    }
+
+    private Control BuildDeviceNameControl()
+    {
+        // 留空就用计算机名，输入框里灰色的就是没填时的实际取值。
+        deviceNameBox.PlaceholderText = Environment.MachineName;
+        deviceNameBox.Text = Config.DeviceName;
+        deviceNameBox.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        return deviceNameBox;
     }
 
     private Control BuildReceiveDirControl()
@@ -389,6 +401,7 @@ internal sealed class ConfigForm : Form
 
         Config.Host = host;
         Config.Port = (int)portBox.Value;
+        Config.DeviceName = deviceNameBox.Text.Trim();
         Config.ReceiveDirectory = receiveDirBox.Text.Trim();
         Config.Password = password;
         Config.EncryptTransport = encryptTransportBox.Checked;

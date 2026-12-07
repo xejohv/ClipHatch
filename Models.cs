@@ -204,6 +204,9 @@ internal sealed class AppConfig
     public string ReceiveDirectory { get; set; } = "";
 
     /// <summary>右键「显示悬浮窗」取消勾选后记在这里，下次启动不再自己冒出来。</summary>
+    /// 自定义设备名：显示在别的机器的设备列表里。留空就用计算机名。
+    public string DeviceName { get; set; } = "";
+
     public bool HideDockTab { get; set; }
 
     /// <summary>接收文件的根目录：配置为空时回落到应用数据目录。</summary>
@@ -692,6 +695,14 @@ internal sealed class TunnelMessage
 internal sealed class FileTransferFileInfo
 {
     public string Name { get; set; } = "";
+
+    /// 相对顶层条目的路径，用 "/" 分隔，形如 "项目A/src/main.cs"；投送单个文件时就是它的文件名。
+    /// 空值表示老客户端发来的平铺列表，接收端退回按 Name 落盘。
+    public string RelativePath { get; set; } = "";
+
+    /// 目录条目本身没有内容，Size 为 0，接收端只需要把它建出来。
+    public bool IsDirectory { get; set; }
+
     public long Size { get; set; }
 }
 
