@@ -5,6 +5,7 @@ using System.IO;
 using System.Reflection;
 using System.Text.Json;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace TailClip;
 
@@ -54,11 +55,16 @@ internal sealed class DockTabForm : Form
     private Color statusColor = Color.FromArgb(200, 145, 20);
     private bool pressed;
     private bool moved;
+    // 菜单弹着的时候不能按指针位置判定“离开”，否则一弹菜单悬浮条就缩回去。
+    private bool menuOpen;
     private Point pressCursor;
     private int pressTop;
 
     /// <summary>点击（非拖动）时触发。</summary>
     public event Action? Toggle;
+
+    /// <summary>右键时触发，参数是屏幕坐标；由外面决定弹什么菜单。</summary>
+    public event Action<Point>? ContextMenuRequested;
 
     public DockTabForm()
     {
@@ -83,14 +89,21 @@ internal sealed class DockTabForm : Form
         Controls.Add(glyph);
 
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1024, 768);
-        expandedLeft = area.Right - tabWidth - Dpi.Px(scale, 2);
-        collapsedLeft = area.Right - sliverWidth;
-        Left = collapsedLeft;
         Top = Math.Max(area.Top + Dpi.Px(scale, 8), LoadSavedTop(area));
+        ApplyGeometry(false);
         ApplyRegion();
         glideTimer.Tick += (_, _) => StepGlide();
         hoverWatch.Tick += (_, _) => VerifyHover();
         hoverWatch.Start();
+
+        // 改分辨率 / 改缩放 / 拔插显示器：屏幕右缘变了，贴边坐标得跟着重算。
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        FormClosed += (_, _) =>
+        {
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            glideTimer.Stop();
+            hoverWatch.Stop();
+        };
 
         foreach (Control control in new Control[] { this, glyph })
         {
@@ -152,7 +165,7 @@ internal sealed class DockTabForm : Form
 
     private void VerifyHover()
     {
-        if (!IsHandleCreated || !Visible)
+        if (!IsHandleCreated || !Visible || menuOpen)
         {
             return;
         }
@@ -177,6 +190,80 @@ internal sealed class DockTabForm : Form
         }
     }
 
+    /// <summary>菜单弹着的时候钉在展开态；收起来再按指针位置决定收不收。</summary>
+    public void SetMenuOpen(bool open)
+    {
+        menuOpen = open;
+        if (open)
+        {
+            SetHover(true);
+            return;
+        }
+        VerifyHover();
+    }
+
+    /// <summary>
+    /// 按当前所在显示器重算贴边坐标。改分辨率之后屏幕右缘挪了位置，而 expandedLeft /
+    /// collapsedLeft 还停在旧边缘上，窗口就会卡在半空中，这就是"调完分辨率贴不住边"的来源。
+    /// </summary>
+    private void ApplyGeometry(bool clampTop)
+    {
+        var area = CurrentWorkingArea();
+        expandedLeft = area.Right - tabWidth - Dpi.Px(scale, 2);
+        collapsedLeft = area.Right - sliverWidth;
+        if (clampTop)
+        {
+            var minTop = area.Top + Dpi.Px(scale, 8);
+            var maxTop = area.Bottom - tabHeight - Dpi.Px(scale, 8);
+            Top = maxTop >= minTop ? Math.Clamp(Top, minTop, maxTop) : minTop;
+        }
+        Left = hovered ? expandedLeft : collapsedLeft;
+    }
+
+    /// <summary>取窗口现在主要压在哪块屏上；一块都不沾（分辨率改小后落到屏外）就回主屏。</summary>
+    private Rectangle CurrentWorkingArea()
+    {
+        var bounds = Bounds;
+        var picked = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1024, 768);
+        var bestArea = 0;
+        foreach (var screen in Screen.AllScreens)
+        {
+            var overlap = Rectangle.Intersect(screen.Bounds, bounds);
+            var size = overlap.Width * overlap.Height;
+            if (size > bestArea)
+            {
+                bestArea = size;
+                picked = screen.WorkingArea;
+            }
+        }
+        return picked;
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (!IsHandleCreated || IsDisposed)
+        {
+            return;
+        }
+        // 事件可能来自系统线程，几何操作必须回到 UI 线程。
+        BeginInvoke(() =>
+        {
+            ApplyGeometry(true);
+            Invalidate();
+        });
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        // WM_DISPLAYCHANGE：有些改分辨率的方式不发 SystemEvents，兜一层。
+        if (m.Msg == 0x007E && IsHandleCreated && Visible)
+        {
+            ApplyGeometry(true);
+            Invalidate();
+        }
+    }
+
     /// <summary>屏幕 DPI 变了（换屏、改缩放）就按新比例重排；平时什么都不做。</summary>
     private void SyncDpi()
     {
@@ -192,10 +279,7 @@ internal sealed class DockTabForm : Form
         ClientSize = new Size(tabWidth, tabHeight);
         glyph.Size = new Size(Dpi.Px(scale, 30), Dpi.Px(scale, 30));
         glyph.Location = new Point(Dpi.Px(scale, 8), Dpi.Px(scale, 8));
-        var area = Screen.FromControl(this).WorkingArea;
-        expandedLeft = area.Right - tabWidth - Dpi.Px(scale, 2);
-        collapsedLeft = area.Right - sliverWidth;
-        Left = hovered ? expandedLeft : collapsedLeft;
+        ApplyGeometry(true);
         ApplyRegion();
         Invalidate();
     }
@@ -283,6 +367,13 @@ internal sealed class DockTabForm : Form
 
     private void OnUp(object? sender, MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Right)
+        {
+            // 右键先摆成展开态：折叠时只有 5px，菜单贴着一条边弹出来会很奇怪。
+            SetHover(true);
+            ContextMenuRequested?.Invoke(Cursor.Position);
+            return;
+        }
         if (!pressed)
         {
             return;
@@ -347,10 +438,7 @@ internal sealed class DockTabForm : Form
         ClientSize = new Size(tabWidth, tabHeight);
         glyph.Size = new Size(Dpi.Px(scale, 30), Dpi.Px(scale, 30));
         glyph.Location = new Point(Dpi.Px(scale, 8), Dpi.Px(scale, 8));
-        var area = Screen.FromControl(this).WorkingArea;
-        expandedLeft = area.Right - tabWidth - Dpi.Px(scale, 2);
-        collapsedLeft = area.Right - sliverWidth;
-        Left = hovered ? expandedLeft : collapsedLeft;
+        ApplyGeometry(true);
         ApplyRegion();
         Invalidate();
     }

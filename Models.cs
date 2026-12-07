@@ -203,6 +203,9 @@ internal sealed class AppConfig
     /// <summary>接收文件的保存根目录；空字符串表示用默认的 %APPDATA%\TailClip\Received。</summary>
     public string ReceiveDirectory { get; set; } = "";
 
+    /// <summary>右键「显示悬浮窗」取消勾选后记在这里，下次启动不再自己冒出来。</summary>
+    public bool HideDockTab { get; set; }
+
     /// <summary>接收文件的根目录：配置为空时回落到应用数据目录。</summary>
     public string ReceiveRoot => string.IsNullOrWhiteSpace(ReceiveDirectory)
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TailClip", "Received")

@@ -28,6 +28,10 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem statusItem;
     private readonly ToolStripMenuItem statusActionItem;
     private readonly ToolStripMenuItem pauseSyncItem;
+    private readonly ToolStripMenuItem pauseAllItem;
+    private readonly ToolStripMenuItem pauseTextItem;
+    private readonly ToolStripMenuItem pauseFilesItem;
+    private readonly ToolStripMenuItem dockVisibleItem;
     private readonly ToolStripMenuItem configureItem;
     private readonly ToolStripMenuItem exitItem;
 
@@ -37,6 +41,7 @@ internal sealed class TrayAppContext : ApplicationContext
     internal const string PanelHiddenTag = "panel-hidden";
 
     internal static bool IsPanelHidden(ToolStripItem item) => item.Tag as string == PanelHiddenTag;
+    internal static readonly Color PeerOnlineColor = Color.FromArgb(24, 158, 88);
     private readonly ToolStripMenuItem inputStatusItem;
     private readonly ToolStripMenuItem inputSharingItem;
     private readonly ToolStripMenuItem keyEventHudItem;
@@ -81,7 +86,9 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private AppConfig config;
     private ISyncTransport? transport;
-    private bool isSyncPaused;
+    // 两路分开闸：文本走剪贴板 JSON，文件和图片走 offer + 分块通道，互不影响。
+    private bool pauseTextSync;
+    private bool pauseFilesSync;
     private int peerCount;
     private bool pendingInputConfigSync;
     private string status = AppText.Text("status.stopped");
@@ -154,8 +161,19 @@ internal sealed class TrayAppContext : ApplicationContext
         statusItem = new ToolStripMenuItem(AppText.Format("status.prefix", status)) { Enabled = false };
         statusItem.Tag = PanelHiddenTag;
         statusActionItem = new ToolStripMenuItem(AppText.Text("menu.completeSetup"), null, (_, _) => HandleStatusAction());
-        pauseSyncItem = new ToolStripMenuItem(AppText.Text("menu.pauseSync"), null, (_, _) => ToggleSyncPause());
+        // 暂停拆成「全部 / 文本 / 文件与图片」三条勾选项：机器一多，经常只想挡掉刷屏的文本，
+        // 或者只想挡掉动不动几 MB 的文件，一刀切全关反而得反复开关。
+        pauseSyncItem = new ToolStripMenuItem(AppText.Text("menu.pauseSync"));
         pauseSyncItem.Tag = PanelHiddenTag;
+        pauseAllItem = new ToolStripMenuItem(AppText.Text("menu.pauseSyncAll"), null, (_, _) => ToggleSyncPauseAll());
+        pauseTextItem = new ToolStripMenuItem(AppText.Text("menu.pauseSyncText"), null, (_, _) => ToggleSyncPauseText());
+        pauseFilesItem = new ToolStripMenuItem(AppText.Text("menu.pauseSyncFiles"), null, (_, _) => ToggleSyncPauseFiles());
+        pauseSyncItem.DropDownItems.Add(pauseAllItem);
+        pauseSyncItem.DropDownItems.Add(new ToolStripSeparator());
+        pauseSyncItem.DropDownItems.Add(pauseTextItem);
+        pauseSyncItem.DropDownItems.Add(pauseFilesItem);
+        dockVisibleItem = new ToolStripMenuItem(AppText.Text("menu.showDock"), null, (_, _) => ToggleDockVisible());
+        dockVisibleItem.Tag = PanelHiddenTag;
         inputStatusItem = new ToolStripMenuItem(AppText.Text("input.off")) { Enabled = false };
         inputSharingItem = new ToolStripMenuItem(AppText.Text("menu.enableInputSharing"), null, (_, _) => ToggleInputSharing());
         keyEventHudItem = new ToolStripMenuItem(AppText.Text("menu.keyEventHUD"), null, (_, _) => ToggleKeyEventHud());
@@ -182,6 +200,10 @@ internal sealed class TrayAppContext : ApplicationContext
         updateController = new WinUpdateController(trayIcon, CloseForUpdate);
         checkForUpdatesItem = new ToolStripMenuItem(AppText.Text("menu.checkForUpdates"), null, (_, _) => updateController.CheckForUpdates());
         trayMenu = BuildMenu();
+        // 设备行是绿字，系统默认的蓝底会把绿字压没；只给这些行换淡绿底，别的菜单项照旧。
+        trayMenu.Renderer = new PeerRowRenderer();
+        // 菜单收起来就放开悬浮条的收起判定，否则它一直停在展开态。
+        trayMenu.Closed += (_, _) => dockTab?.SetMenuOpen(false);
 
         // 窗口可见时系统会渲染这个通知区域图标：右下角有图标，点一下就把面板叫回来。
         notifyIcon = new NotifyIcon
@@ -307,7 +329,7 @@ internal sealed class TrayAppContext : ApplicationContext
         {
             Diag.Write($"local files detected count={paths.Count} first={System.IO.Path.GetFileName(paths[0])}");
             // 暂停时必须挡在自动重连之前：否则复制一张图就会把暂停状态顶掉。
-            if (isSyncPaused)
+            if (pauseFilesSync)
             {
                 return;
             }
@@ -476,14 +498,16 @@ internal sealed class TrayAppContext : ApplicationContext
                 ShowPanel();
             }
         };
-        dockTab.Show();
+        // 悬浮条右键就地弹托盘菜单：同一套菜单、同一份勾选状态，不另维护一份精简版。
+        dockTab.ContextMenuRequested += point => ShowDockMenu(point);
+        ApplyDockVisibility();
         shellForm.VisibleChanged += (_, _) =>
         {
             // 面板打开时让出右下角：面板贴屏右缘，悬浮条收起；面板关闭后悬浮条再出现。
             if (dockTab is not null)
             {
                 dockTab.SetPanelOpen(shellForm.Visible);
-                dockTab.Visible = !shellForm.Visible;
+                dockTab.Visible = !shellForm.Visible && !config.HideDockTab;
             }
         };
         ListenForActivate();
@@ -669,17 +693,20 @@ internal sealed class TrayAppContext : ApplicationContext
         var menu = new ContextMenuStrip();
         // 左键面板不再复述 Tailscale 状态：那一整组只在右键菜单里出现。
         tailscale.Menu.Tag = PanelHiddenTag;
-        // 只保留实际会用到的入口：Tailscale、同步状态、连接串、设置、退出。
+        // 顺序按看的频率排：先状态和设备（瞄一眼就知道谁在、能不能用），再连接层，
+        // 然后才是同步开关与连接串，最后一组是窗口与程序本身。
+        menu.Items.Add(statusItem);
+        menu.Items.Add(peersItem);
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(tailscale.Menu);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(statusItem);
         menu.Items.Add(pauseSyncItem);
         // 服务端：显示地址端口密码并一键复制；客户端：一键导入这串信息。
         menu.Items.Add(shareConnectionItem);
         menu.Items.Add(importConnectionItem);
         menu.Items.Add(statusActionItem);
-        menu.Items.Add(peersItem);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(dockVisibleItem);
         menu.Items.Add(configureItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
@@ -706,6 +733,59 @@ internal sealed class TrayAppContext : ApplicationContext
         }
         catch
         {
+        }
+    }
+
+    /// <summary>
+    /// 悬浮条的显隐：面板占用右缘时让位，其它时候只看用户有没有在菜单里关掉它。
+    /// 关掉后托盘图标还在，右键「显示悬浮窗」能再叫回来。
+    /// </summary>
+    private void ApplyDockVisibility()
+    {
+        if (dockTab is null || shellForm is null)
+        {
+            return;
+        }
+        var show = !config.HideDockTab && !shellForm.Visible;
+        if (show && !dockTab.Visible)
+        {
+            dockTab.Show();
+        }
+        else if (!show && dockTab.Visible)
+        {
+            dockTab.Visible = false;
+        }
+    }
+
+    private void ToggleDockVisible()
+    {
+        config.HideDockTab = !config.HideDockTab;
+        ConfigStore.Save(config);
+        ApplyDockVisibility();
+        UpdateMenu();
+    }
+
+    /// <summary>悬浮条右键：就地弹托盘菜单，省得为了点一下设置先跑去通知区域找图标。</summary>
+    private void ShowDockMenu(Point screenPoint)
+    {
+        if (dockTab is null)
+        {
+            return;
+        }
+        if (trayMenu.Visible)
+        {
+            trayMenu.Close();
+            return;
+        }
+        UpdateMenu();
+        dockTab.SetMenuOpen(true);
+        try
+        {
+            trayMenu.Show(dockTab, dockTab.PointToClient(screenPoint));
+        }
+        catch (ObjectDisposedException)
+        {
+            dockTab.SetMenuOpen(false);
         }
     }
 
@@ -874,9 +954,10 @@ internal sealed class TrayAppContext : ApplicationContext
         }
 
         var needsSetup = !CanStartTransport(config);
+        var anyPaused = pauseTextSync || pauseFilesSync;
         var statusSymbol = needsSetup ? "⚠" : peerCount > 0 ? "●" : transport is null ? "○" : "◌";
         // 彩色圆点：绿=在线、黄=重试中、红=断开/未就绪、灰=手动暂停。
-        statusItem.ForeColor = isSyncPaused
+        statusItem.ForeColor = anyPaused
             ? Color.FromArgb(120, 128, 140)
             : needsSetup || transport is null
             ? Color.FromArgb(198, 40, 40)
@@ -884,14 +965,17 @@ internal sealed class TrayAppContext : ApplicationContext
         statusItem.Enabled = true;
         // 暂停期间连接层还会刷新“connected / n 台设备”，这里统一盖成“同步已暂停”，
         // 免得菜单一行暂停、状态行一行在线，自相矛盾。
-        var shownStatus = isSyncPaused ? AppText.Text("status.syncPaused") : status;
+        var shownStatus = anyPaused ? PauseStatusText() : status;
         statusItem.Text = $"● {AppText.Format("status.prefix", shownStatus)}";
-        dockTab?.SetStatus(isSyncPaused ? null : needsSetup || transport is null ? false : peerCount > 0 ? true : null);
+        dockTab?.SetStatus(anyPaused ? null : needsSetup || transport is null ? false : peerCount > 0 ? true : null);
         var tooltip = $"{AppText.Text("app.name")}: {shownStatus}";
         notifyIcon.Text = tooltip.Length <= 63 ? tooltip : tooltip[..63];
-        pauseSyncItem.Text = AppText.Text(isSyncPaused ? "menu.resumeSync" : "menu.pauseSync");
-        pauseSyncItem.Checked = isSyncPaused;
-        statusActionItem.Visible = !isSyncPaused && (needsSetup || transport is null);
+        // 勾选=该路已暂停；「全部」只是把文本和文件一起拨到同一个状态，本身不单独存状态。
+        pauseAllItem.Checked = pauseTextSync && pauseFilesSync;
+        pauseTextItem.Checked = pauseTextSync;
+        pauseFilesItem.Checked = pauseFilesSync;
+        dockVisibleItem.Checked = !config.HideDockTab;
+        statusActionItem.Visible = !anyPaused && (needsSetup || transport is null);
         statusActionItem.Text = AppText.Text(needsSetup ? "menu.completeSetup" : "menu.reconnect");
 
         // 服务端给出可直接复制的连接串，客户端只需要粘一下。
@@ -982,7 +1066,12 @@ internal sealed class TrayAppContext : ApplicationContext
             var label = string.IsNullOrEmpty(row.Tag)
                 ? $"●  {row.Name}    {row.Address}"
                 : $"●  {row.Name}    {row.Address}    {row.Tag}";
-            var item = new ToolStripMenuItem(label) { Tag = row.Address };
+            // 绿色 = 这台在线上、地址能直接用；圆点跟着整行一起绿，不再是个黑点。
+            var item = new ToolStripMenuItem(label)
+            {
+                Tag = row.Address,
+                ForeColor = PeerOnlineColor
+            };
             item.ToolTipText = $"{row.Name}  {row.Address}";
             item.Click += (_, _) =>
             {
@@ -1818,7 +1907,7 @@ internal sealed class TrayAppContext : ApplicationContext
                 metaImage.DataBase64 = Convert.ToBase64String(decoded.Payload);
                 OnUi(() =>
                 {
-                    if (isSyncPaused)
+                    if (pauseFilesSync)
                     {
                         return;
                     }
@@ -1888,7 +1977,7 @@ internal sealed class TrayAppContext : ApplicationContext
         }
 
         // 暂停同步：文件 offer 不再登记到面板，避免“有点东西等你接收”的打扰。
-        if (isSyncPaused)
+        if (pauseFilesSync)
         {
             Diag.Write($"file drop: paused kind={message.Kind}");
             return;
@@ -2274,7 +2363,8 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private void RestartTransport()
     {
-        isSyncPaused = false;
+        pauseTextSync = false;
+        pauseFilesSync = false;
         transport?.Dispose();
         peerCount = 0;
         fileTransferCoordinator.CancelAll();
@@ -2363,19 +2453,33 @@ internal sealed class TrayAppContext : ApplicationContext
         layoutWatchers.Clear();
         UpdateCursorReporting();
         UpdateInputCoordinator();
-        status = AppText.Text(isSyncPaused ? "status.syncPaused" : "status.stopped");
+        status = AppText.Text(pauseTextSync || pauseFilesSync ? PauseStatusText() : AppText.Text("status.stopped"));
         UpdateMenu();
     }
 
-    /// 右键“暂停同步/恢复同步”：只闸住应用层的收发，隧道和连接都留着，
+    /// 右键「暂停同步」：只闸住应用层的收发，隧道和连接都留着，
     /// 恢复时立即可用，不必等 Tailscale 和 TCP 重新握手。
-    private void ToggleSyncPause()
+    /// 子项按通道分开：「文本」管剪贴板 JSON，「文件与图片」管 offer + 分块通道。
+    private void ToggleSyncPauseAll()
     {
-        isSyncPaused = !isSyncPaused;
-        Diag.Write($"sync paused={isSyncPaused}");
-        if (isSyncPaused)
+        var pause = !(pauseTextSync && pauseFilesSync);
+        SetSyncPause(pause, pause);
+    }
+
+    private void ToggleSyncPauseText() => SetSyncPause(!pauseTextSync, pauseFilesSync);
+
+    private void ToggleSyncPauseFiles() => SetSyncPause(pauseTextSync, !pauseFilesSync);
+
+    private void SetSyncPause(bool text, bool files)
+    {
+        var wasPaused = pauseTextSync || pauseFilesSync;
+        pauseTextSync = text;
+        pauseFilesSync = files;
+        var anyPaused = pauseTextSync || pauseFilesSync;
+        Diag.Write($"sync paused text={pauseTextSync} files={pauseFilesSync}");
+        if (anyPaused)
         {
-            status = AppText.Text("status.syncPaused");
+            status = AppText.Text(PauseStatusText());
         }
         else if (transport is null)
         {
@@ -2388,13 +2492,24 @@ internal sealed class TrayAppContext : ApplicationContext
             status = AppText.Text("status.syncResumed");
         }
 
-        notifyIcon.ShowBalloonTip(
-            3000,
-            AppText.Text("app.name"),
-            AppText.Text(isSyncPaused ? "status.syncPaused" : "status.syncResumed"),
-            ToolTipIcon.None);
+        // 只有“全停/全通”这种一眼能看懂的状态才弹气泡，单独拨一路就安静地改勾选。
+        if (wasPaused != anyPaused)
+        {
+            notifyIcon.ShowBalloonTip(
+                3000,
+                AppText.Text("app.name"),
+                status,
+                ToolTipIcon.None);
+        }
         UpdateMenu();
     }
+
+    private static string PauseStatusTextFor(bool text, bool files) => AppText.Text(
+        text && files ? "status.syncPaused"
+        : text ? "status.syncPausedTextOnly"
+        : "status.syncPausedFilesOnly");
+
+    private string PauseStatusText() => PauseStatusTextFor(pauseTextSync, pauseFilesSync);
 
     private const string RunRegistryKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunRegistryValueName = "TailClip";
@@ -2455,7 +2570,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private bool Publish(ClipboardContent content, bool recordHistory = true)
     {
         // 暂停同步时本机复制不上行，也不进历史，避免面板上出现一堆“发不出去”的记录。
-        if (isSyncPaused)
+        if (pauseTextSync)
         {
             return false;
         }
@@ -2665,7 +2780,7 @@ internal sealed class TrayAppContext : ApplicationContext
         }
 
         // 暂停同步：对端来的内容一律不落本机剪贴板，也不弹通知。
-        if (isSyncPaused)
+        if (pauseTextSync)
         {
             return;
         }
