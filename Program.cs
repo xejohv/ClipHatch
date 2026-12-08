@@ -40,8 +40,26 @@ internal static class Program
     }
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        // --exit：让已运行的实例走完整退出流程（卸载器、脚本、任务计划都能用，不必去点托盘）。
+        if (args.Length > 0 && string.Equals(args[0], "--exit", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                using var exit = EventWaitHandle.OpenExisting(@"Local\ClipHatch.Exit");
+                exit.Set();
+                // 给对面一点时间把服务停掉、图标撤掉，别立刻返回让调用方以为没执行。
+                Thread.Sleep(6000);
+            }
+            catch
+            {
+                // 没有实例在跑，等价于已经退出。
+            }
+
+            return;
+        }
+
         // 一个图标一个进程：第二个实例只负责把已有的面板叫到前面，然后立即退出。
         instanceMutex = new Mutex(true, @"Local\ClipHatch.SingleInstance", out var isFirst);
         if (!isFirst)

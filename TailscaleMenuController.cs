@@ -46,13 +46,13 @@ internal sealed class TailscaleMenuController
         new(@"https://login\.tailscale\.com/a/[A-Za-z0-9]+", RegexOptions.Compiled);
 
     private readonly string tailscaleDir;
-    private readonly ToolStripMenuItem rootItem = new("Tailscale");
-    private readonly ToolStripMenuItem stateItem = new("状态：读取中") { Enabled = false };
-    private readonly ToolStripMenuItem selfItem = new("本设备：—") { Enabled = false };
-    private readonly ToolStripMenuItem devicesItem = new("网络设备");
-    private readonly ToolStripMenuItem exitItem = new("出口节点");
-    private readonly ToolStripMenuItem connectItem = new("登录 Tailscale…");
-    private readonly ToolStripMenuItem disconnectItem = new("断开 Tailscale");
+    private readonly ToolStripMenuItem rootItem = new(AppText.Text("menu.network"));
+    private readonly ToolStripMenuItem stateItem = new(AppText.Text("net.selfReading")) { Enabled = false };
+    private readonly ToolStripMenuItem selfItem = new(AppText.Text("net.selfReading")) { Enabled = false };
+    private readonly ToolStripMenuItem devicesItem = new(AppText.Text("net.devicesLoading"));
+    private readonly ToolStripMenuItem exitItem = new(AppText.Text("net.exit"));
+    private readonly ToolStripMenuItem connectItem = new(AppText.Text("net.connect"));
+    private readonly ToolStripMenuItem disconnectItem = new(AppText.Text("net.disconnect"));
     private readonly ToolStripMenuItem acceptRoutesItem = new(AppText.Text("menu.acceptRoutes"));
     private readonly bool hasBackend;
 
@@ -213,6 +213,28 @@ internal sealed class TailscaleMenuController
     }
 
     private DateTime lastServiceKick = DateTime.MinValue;
+
+    /// <summary>
+    /// 退出程序时把隧道一起关掉。sc stop 在普通权限下会失败，所以走安装时注册的 SYSTEM 任务，
+    /// 与启动那一侧对称：提权动作只发生在安装那一次。
+    /// </summary>
+    public static void RequestStopBackend()
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                Path.Combine(Environment.SystemDirectory, "schtasks.exe"),
+                "/Run /TN \"ClipHatch-StopBackend\"")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+            });
+        }
+        catch
+        {
+        }
+    }
 
     private static string SystemExe(string name) => Path.Combine(Environment.SystemDirectory, name);
 
@@ -698,20 +720,22 @@ internal sealed class TailscaleMenuController
 
         var stateText = backend switch
         {
-            "Running" => selfOnline ? "已连接" : "连接中…",
-            "Starting" => "正在启动…",
-            "NeedsLogin" => "需要登录",
-            "NoState" => "未启动",
-            "Stopped" => "已停止",
+            "Running" => selfOnline ? AppText.Text("net.connected") : AppText.Text("net.connecting"),
+            "Starting" => AppText.Text("net.starting"),
+            "NeedsLogin" => AppText.Text("net.needsLogin"),
+            "NoState" => AppText.Text("net.notStarted"),
+            "Stopped" => AppText.Text("net.stopped"),
             _ => backend
         };
 
-        rootItem.Text = $"Tailscale：{stateText}";
+        rootItem.Text = AppText.Format("net.rootFormat", stateText);
         stateItem.Text = string.IsNullOrEmpty(selfIps)
-            ? $"状态：{stateText}"
-            : $"状态：{stateText}　{selfIps}";
+            ? AppText.Format("net.stateFormat", stateText)
+            : AppText.Format("net.stateFormatIp", stateText, selfIps);
 
-        var selfLine = string.IsNullOrEmpty(selfHost) ? "本设备：读取中…" : $"本设备：{selfHost}";
+        var selfLine = string.IsNullOrEmpty(selfHost)
+            ? AppText.Text("net.selfReading")
+            : AppText.Format("net.selfFormat", selfHost);
         if (!string.IsNullOrEmpty(loginName))
         {
             selfLine += $"　{loginName}";
@@ -719,17 +743,17 @@ internal sealed class TailscaleMenuController
 
         selfItem.Text = selfLine;
         devicesItem.Text = snapshot.Peers.Count == 0
-            ? "网络设备：暂无"
-            : $"网络设备：{onlinePeers} 台在线 / 共 {snapshot.Peers.Count} 台";
+            ? AppText.Text("net.devicesNone")
+            : AppText.Format("net.devicesFormat", onlinePeers, snapshot.Peers.Count);
         exitItem.Text = string.IsNullOrEmpty(exitNodeIp)
-            ? "出口节点：未使用"
-            : $"出口节点：{HostOf(exitNodeIp)}";
+            ? AppText.Text("net.exitNone")
+            : AppText.Format("net.exitFormat", HostOf(exitNodeIp));
 
         RebuildDeviceList();
         RebuildExitList();
 
         var active = backend is "Running" or "Starting";
-        connectItem.Text = active ? "重连 Tailscale" : "登录 Tailscale…";
+        connectItem.Text = AppText.Text(active ? "net.reconnect" : "net.connect");
         disconnectItem.Enabled = active;
         StateChanged?.Invoke();
     }
@@ -759,7 +783,7 @@ internal sealed class TailscaleMenuController
         devicesItem.DropDownItems.Clear();
         if (snapshot.Peers.Count == 0)
         {
-            devicesItem.DropDownItems.Add(new ToolStripMenuItem("暂无其他设备") { Enabled = false });
+            devicesItem.DropDownItems.Add(new ToolStripMenuItem(AppText.Text("net.noOtherDevices")) { Enabled = false });
             return;
         }
 
@@ -767,17 +791,23 @@ internal sealed class TailscaleMenuController
         var offline = snapshot.Peers.Count(p => !p.Online);
         if (online.Count == 0)
         {
-            devicesItem.DropDownItems.Add(new ToolStripMenuItem("当前没有在线设备") { Enabled = false });
+            devicesItem.DropDownItems.Add(new ToolStripMenuItem(AppText.Text("net.noneOnline")) { Enabled = false });
         }
 
         foreach (var peer in online)
         {
-            devicesItem.DropDownItems.Add(new ToolStripMenuItem($"{peer.Host}　{peer.Ip}　在线") { Enabled = false });
+            devicesItem.DropDownItems.Add(new ToolStripMenuItem(AppText.Format("net.peerOnline", peer.Host, peer.Ip))
+                {
+                    Enabled = false
+                });
         }
 
         if (offline > 0)
         {
-            devicesItem.DropDownItems.Add(new ToolStripMenuItem($"另有 {offline} 台离线设备") { Enabled = false });
+            devicesItem.DropDownItems.Add(new ToolStripMenuItem(AppText.Format("net.offlineCount", offline))
+                {
+                    Enabled = false
+                });
         }
     }
 
@@ -792,7 +822,10 @@ internal sealed class TailscaleMenuController
         exitSignature = signature;
         exitItem.DropDownItems.Clear();
 
-        var none = new ToolStripMenuItem("不使用出口节点") { Checked = string.IsNullOrEmpty(exitNodeIp) };
+        var none = new ToolStripMenuItem(AppText.Text("net.exitNoUse"))
+        {
+            Checked = string.IsNullOrEmpty(exitNodeIp)
+        };
         none.Click += (_, _) => SetExitNode("");
         exitItem.DropDownItems.Add(none);
 

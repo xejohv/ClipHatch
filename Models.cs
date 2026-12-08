@@ -203,7 +203,7 @@ internal sealed class AppConfig
     /// <summary>接收文件的保存根目录；空字符串表示用默认的 %APPDATA%\ClipHatch\Received。</summary>
     public string ReceiveDirectory { get; set; } = "";
 
-    /// <summary>右键「显示悬浮窗」取消勾选后记在这里，下次启动不再自己冒出来。</summary>
+    /// <summary>右键「显示悬浮条」取消勾选后记在这里，下次启动不再自己冒出来。</summary>
     /// 自定义设备名：显示在别的机器的设备列表里。留空就用计算机名。
     public string DeviceName { get; set; } = "";
 

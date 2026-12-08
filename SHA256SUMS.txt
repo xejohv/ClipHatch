@@ -1,1 +1,1 @@
-18a1b92fb39d6b2fa2e6f384e8793627fd2f3ba96a2229c0040122cbf880696b  out/ClipHatch-1.3.3-win-x64-setup.exe
+a3e141c032131c352c80bb8f47c059de402056d2d9a7642a1cebd69b3c068f97  out/ClipHatch-1.3.5-win-x64-setup.exe

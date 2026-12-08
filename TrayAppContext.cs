@@ -30,9 +30,15 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem statusItem;
     private readonly ToolStripMenuItem statusActionItem;
     private readonly ToolStripMenuItem dockVisibleItem;
+    private readonly ToolStripMenuItem transfersItem;
+    private readonly ToolStripMenuItem textsItem;
+    private readonly ToolStripMenuItem clearAllItem;
     private readonly ToolStripMenuItem configureItem;
     private readonly ToolStripMenuItem aboutItem;
     private readonly ToolStripMenuItem exitItem;
+    // 一个「退出」入口下面挂两条：只收窗（后台继续）／连隧道一起关。
+    private readonly ToolStripMenuItem exitUiItem;
+    private readonly ToolStripMenuItem exitFullItem;
 
     private readonly Dictionary<string, PendingRowState> pendingOffers = [];
 
@@ -43,6 +49,7 @@ internal sealed class TrayAppContext : ApplicationContext
     internal static readonly Color PeerOnlineColor = Color.FromArgb(24, 158, 88);
     private readonly ToolStripMenuItem inputStatusItem;
     private readonly ToolStripMenuItem inputSharingItem;
+    private readonly ToolStripMenuItem inputSharingToggleItem;
     private readonly ToolStripMenuItem keyEventHudItem;
     private KeyEventHudForm? keyEventHud;
     private readonly ToolStripMenuItem controlDeviceItem;
@@ -60,9 +67,15 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem shareConnectionItem;
     private readonly ToolStripMenuItem importConnectionItem;
     private readonly ToolStripMenuItem netCheckItem;
+    // 这两条分隔线跟着「待接收 / 最近文本 / 清空」整组一起露脸，否则整组收起来时会剩下两根横线。
+    private ToolStripSeparator? exchangeSeparatorTop;
+    private ToolStripSeparator? exchangeSeparatorBottom;
     private bool netStartupChecked;
     private bool netRepairAttempted;
     private bool netNoticePending;
+    // 收到投送时弹的那条气泡，点它是「去看待接收」，不是「打开目录」。
+    private bool panelOpenPending;
+    private bool exiting;
     private DateTime lastShareAt = DateTime.MinValue;
     private readonly FileTransferCoordinator fileTransferCoordinator = new();
     private readonly ClipboardMonitor clipboardMonitor;
@@ -81,7 +94,9 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly SynchronizationContext uiContext;
     private readonly Icon trayIcon;
     private readonly TailscaleMenuController tailscale;
-    private ShellForm? shellForm;
+    // 面板已经撤掉，但 UI 线程派发和 tailscale 的 BeginInvoke 仍需一个消息宿主；
+    // 用一个不可见的 Control，不占屏幕、也不进任务栏。
+    private readonly Control uiAnchor = new();
     private DockTabForm? dockTab;
     private readonly List<ClipboardHistoryEntry> history = [];
     private readonly Dictionary<Guid, Image> historyThumbnails = [];
@@ -162,11 +177,20 @@ internal sealed class TrayAppContext : ApplicationContext
         statusItem.Tag = PanelHiddenTag;
         statusActionItem = new ToolStripMenuItem(AppText.Text("menu.completeSetup"), null, (_, _) => HandleStatusAction());
         dockVisibleItem = new ToolStripMenuItem(AppText.Text("menu.showDock"), null, (_, _) => ToggleDockVisible());
+        transfersItem = new ToolStripMenuItem(AppText.Text("menu.transfers"));
+        textsItem = new ToolStripMenuItem(AppText.Text("menu.recentTexts"));
+        clearAllItem = new ToolStripMenuItem(AppText.Text("menu.clearAll"), null, (_, _) => ClearEverything());
         dockVisibleItem.Tag = PanelHiddenTag;
         inputStatusItem = new ToolStripMenuItem(AppText.Text("input.off")) { Enabled = false };
-        inputSharingItem = new ToolStripMenuItem(AppText.Text("menu.enableInputSharing"), null, (_, _) => ToggleInputSharing());
+        inputSharingToggleItem = new ToolStripMenuItem(AppText.Text("menu.enableInputSharing"), null, (_, _) => ToggleInputSharing());
+        inputSharingItem = new ToolStripMenuItem(AppText.Text("menu.inputSharing"));
+        inputSharingItem.DropDownItems.Add(inputSharingToggleItem);
         keyEventHudItem = new ToolStripMenuItem(AppText.Text("menu.keyEventHUD"), null, (_, _) => ToggleKeyEventHud());
+        inputSharingItem.DropDownItems.Add(new ToolStripSeparator());
+        inputSharingItem.DropDownItems.Add(keyEventHudItem);
         controlDeviceItem = new ToolStripMenuItem(AppText.Text("menu.controlDevice"));
+        // 控制设备、按键浮层只在输入共享开着的时候才有意义，关掉就一起收起来。
+        inputSharingItem.DropDownItems.Add(controlDeviceItem);
         launchAtLoginItem = new ToolStripMenuItem(AppText.Text("menu.launchAtLogin"), null, (_, _) => ToggleLaunchAtLogin());
         sleepPreventionItem = new ToolStripMenuItem(AppText.Text("menu.preventSystemSleep"));
         sleepPreventionStatusItem = new ToolStripMenuItem(AppText.Text("sleep.statusOff")) { Enabled = false };
@@ -174,11 +198,38 @@ internal sealed class TrayAppContext : ApplicationContext
             AppText.Text("sleep.disableBelow20OnBattery"),
             null,
             (_, _) => ToggleLowBatterySleepPreventionGuard());
+        // 防睡眠的整套选项原本挂在左键面板上，面板删掉后就没人再往菜单里放，
+        // 控制器和文案都还在，只是入口断了：这里按原样接回来。
+        sleepPreventionItem.DropDownItems.Add(sleepPreventionStatusItem);
+        sleepPreventionItem.DropDownItems.Add(new ToolStripSeparator());
+        AddSleepPreventionOption(SleepPreventionDuration.Disabled, "sleep.doNotDisable");
+        AddSleepPreventionOption(SleepPreventionDuration.Forever, "sleep.forever");
+        AddSleepPreventionOption(SleepPreventionDuration.OneHour, "sleep.oneHour");
+        AddSleepPreventionOption(SleepPreventionDuration.TwoHours, "sleep.twoHours");
+        AddSleepPreventionOption(SleepPreventionDuration.FourHours, "sleep.fourHours");
+        AddSleepPreventionOption(SleepPreventionDuration.SixHours, "sleep.sixHours");
+        AddSleepPreventionOption(SleepPreventionDuration.EightHours, "sleep.eightHours");
+        AddSleepPreventionOption(SleepPreventionDuration.TimePlan, "sleep.timePlan");
+        sleepPreventionItem.DropDownItems.Add(new ToolStripSeparator());
+        sleepPreventionItem.DropDownItems.Add(new ToolStripMenuItem(
+            AppText.Text("sleep.editTimePlan"),
+            null,
+            (_, _) => ShowTimePlan()));
+        sleepPreventionItem.DropDownItems.Add(lowBatterySleepPreventionItem);
         configureItem = new ToolStripMenuItem(AppText.Text("menu.configure"), null, (_, _) => ShowConfiguration());
         configureItem.Tag = PanelHiddenTag;
         aboutItem = new ToolStripMenuItem(AppText.Text("menu.about"), null, (_, _) => ShowAbout());
-        exitItem = new ToolStripMenuItem(AppText.Text("menu.exit"), null, (_, _) => ExitThread());
+        // 退出只有一个入口，点开再分两条：界面的收放和进程的生死是两件事，
+        // 混在一个「退出」里，用户点一次就会被连隧道一起断掉。
+        exitUiItem = new ToolStripMenuItem(AppText.Text("menu.exitUi"), null, (_, _) => HideDockTab());
+        exitUiItem.Tag = PanelHiddenTag;
+        exitFullItem = new ToolStripMenuItem(AppText.Text("menu.exitFull"), null, (_, _) => RequestExit());
+        exitFullItem.Tag = PanelHiddenTag;
+        exitItem = new ToolStripMenuItem(AppText.Text("menu.exit"));
         exitItem.Tag = PanelHiddenTag;
+        exitItem.DropDownItems.Add(exitUiItem);
+        exitItem.DropDownItems.Add(new ToolStripSeparator());
+        exitItem.DropDownItems.Add(exitFullItem);
         peersItem = new ToolStripMenuItem(AppText.Text("menu.peers"));
         shareConnectionItem = new ToolStripMenuItem(AppText.Text("menu.shareConnection"), null, (_, _) => ShareConnection());
         shareConnectionItem.Tag = PanelHiddenTag;
@@ -222,6 +273,13 @@ internal sealed class TrayAppContext : ApplicationContext
             {
                 netNoticePending = false;
                 NetProbe.OpenAdminPage();
+                return;
+            }
+
+            if (panelOpenPending)
+            {
+                panelOpenPending = false;
+                ShowTrayMenuAtCursor();
                 return;
             }
 
@@ -294,7 +352,7 @@ internal sealed class TrayAppContext : ApplicationContext
             var row = new PendingRowState
             {
                 Title = title,
-                Detail = $"{FormatBytes(offer.TotalBytes)} · 点文件名开始接收",
+                Detail = $"{FormatBytes(offer.TotalBytes)} · {AppText.Text("transfer.pending")}",
                 Direction = "down",
                 Percent = 0
             };
@@ -304,7 +362,7 @@ internal sealed class TrayAppContext : ApplicationContext
             UpdateMenu();
             pendingRevealPath = null;
             notifyIcon.ShowBalloonTip(5000, AppText.Text("app.name"), title, ToolTipIcon.Info);
-            shellForm?.RefreshView();
+            panelOpenPending = true;
         });
         fileTransferCoordinator.ReceiveProgress += (transferId, percent) => OnUi(() =>
         {
@@ -316,7 +374,7 @@ internal sealed class TrayAppContext : ApplicationContext
             }
             row.Percent = percent;
             row.Started = true;
-            shellForm?.SetProgress(transferId, percent);
+            RefreshTransferProgress(transferId, percent);
         });
         fileTransferCoordinator.SlotFailed += reason => OnUi(() =>
         {
@@ -330,15 +388,14 @@ internal sealed class TrayAppContext : ApplicationContext
             // 收完即从「文件」栏消失，不占位。
             if (pendingOffers.Remove(transferId))
             {
-                shellForm?.RefreshView();
+                UpdateMenu();
             }
         });
         fileTransferCoordinator.OfferWithdrawn += transferId => OnUi(() =>
         {
             if (pendingOffers.Remove(transferId))
             {
-                shellForm?.RefreshView();
-            }
+                    }
         });
         fileTransferCoordinator.SendProgress += percent => OnUi(() =>
         {
@@ -352,7 +409,7 @@ internal sealed class TrayAppContext : ApplicationContext
             // 对端收完了，本机"已发出"那一行也一起收掉。
             if (pendingOffers.Remove("out-" + transferId))
             {
-                shellForm?.RefreshView();
+                UpdateMenu();
             }
         });
 
@@ -421,105 +478,11 @@ internal sealed class TrayAppContext : ApplicationContext
         }
         UpdateMenu();
 
-        // 主入口是通知区域图标：启动时静默驻留，左键点图标才展开面板。
-        // 注意不能挂到 ApplicationContext.MainForm，否则 Run 时会自动把面板显示出来。
-        shellForm = new ShellForm(trayMenu, trayIcon)
-        {
-            TextProvider = () => history
-                .Where(entry => entry.Content.Kind == "text")
-                .Take(5)
-                .Select(entry => new PanelTextRow
-                {
-                    Id = entry.Id,
-                    Title = TextPreview(entry.Content.Text),
-                    Time = entry.CreatedAt.ToLocalTime().ToString("HH:mm")
-                })
-                .ToList(),
-            FileProvider = () => pendingOffers
-                .OrderByDescending(pair => pair.Value.CreatedAt)
-                .Take(5)
-                .Select(pair => new PanelFileRow
-                {
-                    Id = pair.Key,
-                    Title = pair.Value.Title,
-                    Detail = pair.Value.Detail,
-                    Direction = pair.Value.Direction,
-                    Kind = Path.GetExtension(pair.Value.Title).TrimStart('.').ToLowerInvariant(),
-                    Percent = pair.Value.Percent,
-                    Started = pair.Value.Started,
-                    Paused = pair.Value.Paused,
-                    Completed = pair.Value.Completed
-                })
-                .ToList()
-        };
-        shellForm.CopyText += id =>
-        {
-            UseHistoryItem(id);
-            shellForm?.RefreshView();
-        };
-        shellForm.AcceptFile += transferId =>
-        {
-            if (pendingOffers.TryGetValue(transferId, out var row) && !row.Started)
-            {
-                row.Started = true;
-                row.Paused = false;
-                row.Percent = 1;
-                row.Detail = "正在接收…";
-                fileTransferCoordinator.AcceptOffer(transferId);
-                shellForm?.RefreshView();
-            }
-        };
-        shellForm.ToggleFilePause += transferId =>
-        {
-            if (!pendingOffers.TryGetValue(transferId, out var row) || !row.Started || row.Completed)
-            {
-                return;
-            }
-            row.Paused = !row.Paused;
-            if (row.Paused)
-            {
-                fileTransferCoordinator.PauseIncoming(transferId);
-                row.Detail = "已暂停 · 点文件名继续";
-            }
-            else
-            {
-                fileTransferCoordinator.ResumeIncoming(transferId);
-                row.Detail = "正在接收…";
-            }
-            shellForm?.RefreshView();
-        };
-        shellForm.CancelFile += transferId =>
-        {
-            fileTransferCoordinator.CancelIncoming(transferId);
-            pendingOffers.Remove(transferId);
-            shellForm?.RefreshView();
-        };
-        shellForm.ClearAll += () =>
-        {
-            // 三件事一起做：系统剪贴板、面板上的记录、所有还没接收/进行中的传输。
-            // 顺序上先撤传输再清列表，避免撤销回调里再往已清空的字典写行。
-            fileTransferCoordinator.ClearAllTransfers();
-            pendingOffers.Clear();
-            history.Clear();
-            PruneHistoryThumbnails();
-            clipboardMonitor.ClearClipboard();
-            status = AppText.Text("status.cleared");
-            UpdateMenu();
-            shellForm?.RefreshView();
-        };
-        // 建好句柄但不显示，这样后台刷新还能 Invoke 回 UI 线程。
-        _ = shellForm.Handle;
-        dockTab = new DockTabForm();
-        // 左键只有一件事：领取。没有待领取时什么也不做，绝不退化成"打开某某"。
-        dockTab.Claim += () => ClaimDelivered();
-        // 拖到边上：先在指针处列出设备，选定哪台就往哪台投，不再广播给所有人。
-        dockTab.Dropped += paths => ShowTransferTargets(paths);
-        // 悬浮条右键就地弹托盘菜单：同一套菜单、同一份勾选状态，不另维护一份精简版。
-        dockTab.ContextMenuRequested += point => ShowDockMenu(point);
-        ApplyDockVisibility();
+        CreateDockTab();
+        _ = uiAnchor.Handle;
         ListenForActivate();
-        tailscale.Anchor = shellForm;
-        tailscale.StateChanged += () => shellForm.RefreshView();
+        ListenForExit();
+        tailscale.StateChanged += () => UpdateMenu();
         // ClipHatch 自己充当 tailscaled 的启动宿主：开机后把后端拉起来，不依赖 IPN。
         tailscale.EnsureBackendNow();
         if (tailscale.HasBackend && config.AcceptSubnetRoutes)
@@ -676,22 +639,38 @@ internal sealed class TrayAppContext : ApplicationContext
         var menu = new ContextMenuStrip();
         // 左键面板不再复述 Tailscale 状态：那一整组只在右键菜单里出现。
         tailscale.Menu.Tag = PanelHiddenTag;
-        // 顺序按看的频率排：先状态和设备（瞄一眼就知道谁在、能不能用），再连接层，
-        // 然后才是同步开关与连接串，最后一组是窗口与程序本身。
+        // 排序按"从上往下读一遍就是一次决策"来排：
+        // 现在怎么样（状态、谁在线）→ 该不该动手（完成设置/重新连接，只在需要时出现）
+        // → 网络本身和它的体检（组网开关、子网路由、自检）
+        // → 这串连接怎么给别人 / 怎么从别人那里拿
+        // → 眼下要处理的东西（待接收、最近文本、清空）
+        // → 这台机器自己的行为（输入共享、防睡眠、开机自启）
+        // → 界面与程序本身（悬浮条、设置、关于、更新）→ 退出。
         menu.Items.Add(statusItem);
         menu.Items.Add(peersItem);
+        menu.Items.Add(statusActionItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(tailscale.Menu);
+        menu.Items.Add(netCheckItem);
         menu.Items.Add(new ToolStripSeparator());
         // 服务端：显示地址端口密码并一键复制；客户端：一键导入这串信息。
         menu.Items.Add(shareConnectionItem);
         menu.Items.Add(importConnectionItem);
-        menu.Items.Add(statusActionItem);
+        exchangeSeparatorTop = new ToolStripSeparator();
+        menu.Items.Add(exchangeSeparatorTop);
+        menu.Items.Add(transfersItem);
+        menu.Items.Add(textsItem);
+        menu.Items.Add(clearAllItem);
+        exchangeSeparatorBottom = new ToolStripSeparator();
+        menu.Items.Add(exchangeSeparatorBottom);
+        menu.Items.Add(inputSharingItem);
+        menu.Items.Add(sleepPreventionItem);
+        menu.Items.Add(launchAtLoginItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(dockVisibleItem);
         menu.Items.Add(configureItem);
-        menu.Items.Add(netCheckItem);
         menu.Items.Add(aboutItem);
+        menu.Items.Add(checkForUpdatesItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
         return menu;
@@ -721,12 +700,137 @@ internal sealed class TrayAppContext : ApplicationContext
     }
 
     /// <summary>
-    /// 悬浮条的显隐：面板占用右缘时让位，其它时候只看用户有没有在菜单里关掉它。
-    /// 关掉后托盘图标还在，右键「显示悬浮窗」能再叫回来。
+    /// 与 --exit 对接：外部只要打开这个事件并置位，就由本实例自己走完整退出流程，
+    /// 不依赖有人去点托盘菜单（卸载器、脚本、关机前都能用）。
     /// </summary>
+    private void ListenForExit()
+    {
+        try
+        {
+            var exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ClipHatch.Exit");
+            Task.Run(() =>
+            {
+                while (true)
+                {
+                    if (!exitEvent.WaitOne())
+                    {
+                        continue;
+                    }
+
+                    uiContext.Post(_ => RequestExit(), null);
+                }
+            });
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>
+    /// 「隐藏悬浮条」：只是 Visible=false，实例留着。隐藏是高频、瞬时的动作，
+    /// 每次销毁重建会让下一次唤回出现肉眼可见的空档，贴边位置也要重新算一遍。
+    /// 真正的重建只在完整退出后重新启动时发生。
+    /// </summary>
+    private void HideDockTab()
+    {
+        if (exiting)
+        {
+            return;
+        }
+
+        // 先关菜单：它可能正挂在悬浮条上，宿主藏起来会留下一个不响应的弹出窗。
+        if (trayMenu.Visible)
+        {
+            trayMenu.Close();
+        }
+
+        if (dockTab is { Visible: true })
+        {
+            dockTab.Visible = false;
+        }
+
+        // 关掉就要记住"关掉了"，否则菜单里勾着的还是「显示悬浮条」，
+        // 用户再点一次反而变成"收起"。
+        config.HideDockTab = true;
+        ConfigStore.Save(config);
+
+        status = AppText.Text("status.uiClosed");
+        UpdateMenu();
+    }
+
+    /// <summary>
+    /// 完整退出：先把还在进行的工作收干净，再断开连接、停掉隧道、撤掉托盘图标，
+    /// 最后才交给 ApplicationContext 结束消息循环。顺序反了就会留下"图标没了但服务还在"的状态。
+    /// </summary>
+    private void RequestExit()
+    {
+        if (exiting)
+        {
+            return;
+        }
+
+        exiting = true;
+        status = AppText.Text("status.exiting");
+        UpdateMenu();
+
+        try
+        {
+            // 投送走到一半就退出，对端会一直等一个不会到的块，先整体取消。
+            fileTransferCoordinator.CancelAll();
+            portForwardCoordinator.Stop();
+        }
+        catch (Exception ex)
+        {
+            Diag.Write($"exit cancel failed: {ex}");
+        }
+
+        // 断开连接，对端立即看到本机下线，不用等 presence 超时。
+        StopTransport();
+
+        // 内置后端形态：退出要把隧道一起关掉，否则托盘没了、8787 还在被转发。
+        if (tailscale.HasBackend)
+        {
+            TailscaleMenuController.RequestStopBackend();
+        }
+
+        notifyIcon.Visible = false;
+        ExitThread();
+    }
+
+    /// <summary>
+    /// 悬浮条是现在唯一的界面，只在进程启动时建一次；「隐藏悬浮条」不动这个实例。
+    /// </summary>
+    private void CreateDockTab()
+    {
+        if (dockTab is not null)
+        {
+            return;
+        }
+
+        dockTab = new DockTabForm();
+        // 左键只有一件事：领取。没有待领取时什么也不做，绝不退化成"打开某某"。
+        dockTab.Claim += () => ClaimDelivered();
+        // 拖到边上：先在指针处列出设备，选定哪台就往哪台投，不再广播给所有人。
+        dockTab.Dropped += paths => ShowTransferTargets(paths);
+        // 悬浮条右键就地弹托盘菜单：同一套菜单、同一份勾选状态，不另维护一份精简版。
+        dockTab.ContextMenuRequested += point => ShowDockMenu(point);
+        ApplyDockVisibility();
+        tailscale.Anchor = uiAnchor;
+    }
+
+    /// <summary>兜底：正常情况下悬浮条在进程启动时就建好了，这里只防止有人把实例清掉。</summary>
+    private void EnsureDockTab()
+    {
+        if (dockTab is null)
+        {
+            CreateDockTab();
+        }
+    }
+
     private void ApplyDockVisibility()
     {
-        if (dockTab is null || shellForm is null)
+        EnsureDockTab();
+        if (dockTab is null)
         {
             return;
         }
@@ -752,6 +856,7 @@ internal sealed class TrayAppContext : ApplicationContext
     /// <summary>悬浮条右键：就地弹托盘菜单，省得为了点一下设置先跑去通知区域找图标。</summary>
     private void ShowDockMenu(Point screenPoint)
     {
+        EnsureDockTab();
         if (dockTab is null)
         {
             return;
@@ -771,38 +876,6 @@ internal sealed class TrayAppContext : ApplicationContext
         {
             dockTab.SetMenuOpen(false);
         }
-    }
-
-    /// <summary>把面板叫出来：托盘左键、桌面图标再点一次，都走这里。</summary>
-    private void ShowPanel()
-    {
-        if (shellForm is null || shellForm.IsDisposed)
-        {
-            return;
-        }
-
-        if (shellForm.Visible && shellForm.IsClosing)
-        {
-            shellForm.CancelClosing();
-            shellForm.Activate();
-            return;
-        }
-
-        if (!shellForm.Visible)
-        {
-            // 先收悬浮条再抓玻璃底图。悬浮条正好落在面板要覆盖的位置，
-            // 不先藏起来会在磨砂底上留一块深色残影。
-            if (dockTab is { Visible: true })
-            {
-                dockTab.Visible = false;
-                System.Threading.Thread.Sleep(120);
-            }
-        }
-
-        shellForm.WindowState = FormWindowState.Normal;
-        // 从屏幕右缘滑入，末段过冲几像素再吸住；换过显示器时 ClampToWorkingArea 由它内部兜住。
-        shellForm.ShowSliding();
-        shellForm.Activate();
     }
 
     // 接收完成后只弹一条提示，用户点这条提示才把资源管理器摆到文件所在目录，
@@ -832,7 +905,6 @@ internal sealed class TrayAppContext : ApplicationContext
             // 资源管理器拉不起来不影响接收本身
         }
 
-        shellForm?.Hide();
     }
 
     private void OnNotifyIconMouseUp(object? sender, MouseEventArgs e)
@@ -872,6 +944,10 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private void UpdateMenu()
     {
+        // 退出进行中就把入口关掉，避免连点两次把一个已经在收尾的进程又拉一遍流程。
+        exitItem.Enabled = !exiting;
+        exitUiItem.Enabled = !exiting;
+        exitFullItem.Enabled = !exiting;
         // 服务器模式下面板要显示的是"别的设备该填的地址"：优先用配置里 Tailscale 网段的 Host。
         NetworkAddress.SetPreferredHost(
             config.Mode == SyncMode.Server && config.Host.StartsWith("100.", StringComparison.Ordinal)
@@ -939,7 +1015,10 @@ internal sealed class TrayAppContext : ApplicationContext
             importConnectionItem.Text = AppText.Text("menu.importConnection");
         }
 
-        inputSharingItem.Checked = config.InputSharingEnabled;
+        inputSharingToggleItem.Checked = config.InputSharingEnabled;
+        inputSharingItem.Text = AppText.Text(config.InputSharingEnabled ? "menu.inputSharingOn" : "menu.inputSharing");
+        controlDeviceItem.Visible = config.InputSharingEnabled;
+        keyEventHudItem.Visible = config.InputSharingEnabled;
         launchAtLoginItem.Checked = IsLaunchAtLoginEnabled();
         foreach (var (duration, item) in sleepPreventionItems)
         {
@@ -956,7 +1035,18 @@ internal sealed class TrayAppContext : ApplicationContext
         };
         RefreshControlDeviceMenu();
         RefreshPeersMenu();
-        shellForm?.RefreshView();
+        RefreshTransfersMenu();
+        RefreshTextsMenu();
+        clearAllItem.Visible = history.Count > 0 || pendingOffers.Count > 0;
+        var anyExchange = transfersItem.Visible || textsItem.Visible || clearAllItem.Visible;
+        if (exchangeSeparatorTop is not null)
+        {
+            exchangeSeparatorTop.Visible = anyExchange;
+        }
+        if (exchangeSeparatorBottom is not null)
+        {
+            exchangeSeparatorBottom.Visible = anyExchange;
+        }
     }
 
     private string deviceListSignature = "";
@@ -1021,6 +1111,218 @@ internal sealed class TrayAppContext : ApplicationContext
             // 投送是定向的，菜单里点一台设备就是"发给它"：选完文件立刻发，不再让人手抄地址。
             item.Click += (_, _) => PickAndSend(row.Id, row.Name);
             peersItem.DropDownItems.Add(item);
+        }
+    }
+
+    private string transfersSignature = "";
+    private string textsSignature = "";
+
+    /// <summary>
+    /// 待接收与进行中的投送：原先是面板里的一行按钮，现在整体搬进菜单。
+    /// 每一条下面挂两个动作（主操作 + 取消），主操作的措辞跟着状态走，避免"点了没反应"。
+    /// </summary>
+    private void RefreshTransfersMenu()
+    {
+        var rows = pendingOffers
+            .OrderByDescending(pair => pair.Value.CreatedAt)
+            .Take(5)
+            .Select(pair => pair)
+            .ToList();
+
+        var signature = string.Join("|", rows.Select(pair =>
+            $"{pair.Key}:{pair.Value.Title}:{pair.Value.Detail}:{pair.Value.Started}:{pair.Value.Paused}:{pair.Value.Completed}"));
+        transfersItem.Text = AppText.Format("menu.transfersCount", rows.Count);
+        transfersItem.Visible = rows.Count > 0;
+        if (signature == transfersSignature)
+        {
+            return;
+        }
+        transfersSignature = signature;
+
+        transfersItem.DropDownItems.Clear();
+        foreach (var pair in rows)
+        {
+            var id = pair.Key;
+            var row = pair.Value;
+            var label = string.IsNullOrWhiteSpace(row.Detail)
+                ? row.Title
+                : $"{row.Title}    {row.Detail}";
+            var item = new ToolStripMenuItem(label) { Tag = id };
+            item.ToolTipText = row.Title;
+            if (id.StartsWith("out-", StringComparison.Ordinal))
+            {
+                // 发送出去的那一条不归本机控制：没有"取消发送"的接口，只显示它还在等对端。
+                item.DropDownItems.Add(new ToolStripMenuItem(AppText.Text("menu.transferSent"))
+                {
+                    Enabled = false
+                });
+            }
+            else
+            {
+                item.DropDownItems.Add(new ToolStripMenuItem(PrimaryActionText(row), null, (_, _) => PrimaryTransferAction(id)));
+                item.DropDownItems.Add(new ToolStripMenuItem(AppText.Text("menu.transferCancel"), null, (_, _) => CancelTransfer(id)));
+            }
+            transfersItem.DropDownItems.Add(item);
+        }
+    }
+
+    /// <summary>
+    /// 接收其实是自动的（AutoAccept 常开），这里的按钮只在"已暂停/中断"时才真正有用；
+    /// 未开工的行给一个"开始接收"，兼容旧行为，也不会误导。
+    /// </summary>
+    private static string PrimaryActionText(PendingRowState row)
+    {
+        if (row.Completed)
+        {
+            return AppText.Text("menu.transferDone");
+        }
+        if (!row.Started)
+        {
+            return AppText.Text("menu.transferAccept");
+        }
+        return AppText.Text(row.Paused ? "menu.transferResume" : "menu.transferPause");
+    }
+
+    private void PrimaryTransferAction(string transferId)
+    {
+        if (transferId.StartsWith("out-", StringComparison.Ordinal))
+        {
+            return;
+        }
+        if (!pendingOffers.TryGetValue(transferId, out var row) || row.Completed)
+        {
+            return;
+        }
+
+        if (!row.Started)
+        {
+            AcceptTransfer(transferId);
+            return;
+        }
+
+        ToggleTransferPause(transferId);
+    }
+
+    /// <summary>进度只改那一行的文字，不重建整个下拉，否则每秒几十次的回调会把菜单翻个底朝天。</summary>
+    private void RefreshTransferProgress(string transferId, int percent)
+    {
+        foreach (ToolStripItem item in transfersItem.DropDownItems)
+        {
+            if (item is not ToolStripMenuItem rowItem || rowItem.Tag as string != transferId)
+            {
+                continue;
+            }
+            if (pendingOffers.TryGetValue(transferId, out var row))
+            {
+                rowItem.Text = $"{row.Title}    接收中 {percent}%";
+                if (rowItem.DropDownItems.Count > 0 && rowItem.DropDownItems[0] is ToolStripMenuItem primary)
+                {
+                    primary.Text = PrimaryActionText(row);
+                }
+            }
+            return;
+        }
+    }
+
+    /// <summary>最近几条文本：点一下就重新进剪贴板，替代面板里那张"历史文本"列表。</summary>
+    private void RefreshTextsMenu()
+    {
+        var rows = history
+            .Where(entry => entry.Content.Kind == "text")
+            .Take(5)
+            .ToList();
+        var signature = string.Join("|", rows.Select(entry => entry.Id.ToString()));
+        textsItem.Visible = rows.Count > 0;
+        if (signature == textsSignature)
+        {
+            return;
+        }
+        textsSignature = signature;
+
+        textsItem.DropDownItems.Clear();
+        foreach (var entry in rows)
+        {
+            var item = new ToolStripMenuItem(
+                $"{entry.CreatedAt.ToLocalTime():HH:mm}    {TextPreview(entry.Content.Text)}")
+            {
+                Tag = entry.Id.ToString(),
+                ToolTipText = entry.Content.Text
+            };
+            item.Click += (_, _) =>
+            {
+                UseHistoryItem(entry.Id);
+                status = AppText.Text("status.textCopied");
+                UpdateMenu();
+            };
+            textsItem.DropDownItems.Add(item);
+        }
+    }
+
+    private void AcceptTransfer(string transferId)
+    {
+        if (!pendingOffers.TryGetValue(transferId, out var row) || row.Started)
+        {
+            return;
+        }
+        row.Started = true;
+        row.Paused = false;
+        row.Percent = 1;
+        row.Detail = AppText.Text("transfer.receiving");
+        fileTransferCoordinator.AcceptOffer(transferId);
+        UpdateMenu();
+    }
+
+    private void ToggleTransferPause(string transferId)
+    {
+        if (!pendingOffers.TryGetValue(transferId, out var row) || !row.Started || row.Completed)
+        {
+            return;
+        }
+        row.Paused = !row.Paused;
+        if (row.Paused)
+        {
+            fileTransferCoordinator.PauseIncoming(transferId);
+            row.Detail = AppText.Text("transfer.paused");
+        }
+        else
+        {
+            fileTransferCoordinator.ResumeIncoming(transferId);
+            row.Detail = AppText.Text("transfer.receiving");
+        }
+        UpdateMenu();
+    }
+
+    private void CancelTransfer(string transferId)
+    {
+        if (transferId.StartsWith("out-", StringComparison.Ordinal))
+        {
+            return;
+        }
+        fileTransferCoordinator.CancelIncoming(transferId);
+        pendingOffers.Remove(transferId);
+        UpdateMenu();
+    }
+
+    /// <summary>「清空全部」：剪贴板、记录、所有还没接收/进行中的传输，一次做完。</summary>
+    private void ClearEverything()
+    {
+        // 顺序上先撤传输再清列表，避免撤销回调里再往已清空的字典写行。
+        fileTransferCoordinator.ClearAllTransfers();
+        pendingOffers.Clear();
+        history.Clear();
+        PruneHistoryThumbnails();
+        clipboardMonitor.ClearClipboard();
+        status = AppText.Text("status.cleared");
+        UpdateMenu();
+    }
+
+    /// <summary>在光标处弹菜单：托盘气泡点一下、悬浮条右键，都落到这里。</summary>
+    private void ShowTrayMenuAtCursor()
+    {
+        UpdateMenu();
+        if (!trayMenu.Visible)
+        {
+            trayMenu.Show(Cursor.Position);
         }
     }
 
@@ -1110,6 +1412,13 @@ internal sealed class TrayAppContext : ApplicationContext
             return;
         }
         RestartTransport();
+    }
+
+    private void AddSleepPreventionOption(SleepPreventionDuration duration, string textKey)
+    {
+        var item = new ToolStripMenuItem(AppText.Text(textKey), null, (_, _) => SetSleepPrevention(duration));
+        sleepPreventionItems[duration] = item;
+        sleepPreventionItem.DropDownItems.Add(item);
     }
 
     private void SetSleepPrevention(SleepPreventionDuration duration)
@@ -1363,15 +1672,19 @@ internal sealed class TrayAppContext : ApplicationContext
         return screenLayoutForm;
     }
 
+    /// <summary>
+    /// 更新器替换文件前要求本进程让位。这里必须走完整退出，不能直接 ExitThread：
+    /// 否则隧道还占着 8787、未完成的投送没人收尾，装完新版就是一个"图标没了但服务还在"的状态。
+    /// </summary>
     private void CloseForUpdate()
     {
         if (SynchronizationContext.Current == uiContext)
         {
-            ExitThread();
+            RequestExit();
             return;
         }
 
-        uiContext.Send(_ => ExitThread(), null);
+        uiContext.Send(_ => RequestExit(), null);
     }
 
     private void HandleScreenLayoutFormClosed()
@@ -2087,8 +2400,14 @@ internal sealed class TrayAppContext : ApplicationContext
     {
         config.InputSharingEnabled = !config.InputSharingEnabled;
         ConfigStore.Save(config);
+        // 关掉输入共享时按键浮层留在屏幕上没有意义，顺手收干净。
+        if (!config.InputSharingEnabled && keyEventHud is not null)
+        {
+            ToggleKeyEventHud();
+        }
         UpdateInputCoordinator(sendHello: true);
         RefreshScreenLayoutFormIfVisible();
+        UpdateMenu();
     }
 
     private void SetControlDevice(string controlDeviceId)
@@ -3249,7 +3568,6 @@ internal sealed class TrayAppContext : ApplicationContext
             Direction = "up",
             Started = false
         };
-        shellForm?.RefreshView();
     }
 
     private void AddHistory(ClipboardContent content)
@@ -3262,11 +3580,10 @@ internal sealed class TrayAppContext : ApplicationContext
             history.RemoveRange(ClipboardLimits.HistoryLimit, history.Count - ClipboardLimits.HistoryLimit);
         }
         PruneHistoryThumbnails();
-        shellForm?.RefreshView();
     }
 
-    /// Disposes thumbnails for dropped entries. Call before the panel reads the list so no menu
-    /// item still references a disposed image.
+    /// Disposes thumbnails for dropped entries. Called before the history menu is rebuilt so no
+    /// menu item still references a disposed image.
     private void PruneHistoryThumbnails()
     {
         var liveIds = history.Select(entry => entry.Id).ToHashSet();

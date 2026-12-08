@@ -5,7 +5,7 @@
 !include "FileFunc.nsh"
 
 !define APPNAME "ClipHatch"
-!define VERSION "1.3.3"
+!define VERSION "1.3.5"
 !define PUBLISHER "ClipHatch"
 
 Name "${APPNAME}"
@@ -15,7 +15,7 @@ InstallDirRegKey HKLM "Software\${APPNAME}" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "1.3.3.0"
+VIProductVersion "1.3.5.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "${APPNAME} - Tailscale 与剪贴板/文件同步一体化客户端"
@@ -25,7 +25,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 xejohv"
 !define MUI_ICON "..\stage\icon.ico"
 !define MUI_UNICON "..\stage\icon.ico"
 !define MUI_WELCOMEPAGE_TITLE "ClipHatch 安装"
-!define MUI_WELCOMEPAGE_TEXT "本安装包将安装：$\r$\n$\r$\n  • Tailscale 1.104.7 内核组件（虚拟组网）$\r$\n  • ClipHatch 1.3.2（跨机剪贴板与文件同步）$\r$\n$\r$\n装好后任务栏会出现 ClipHatch 图标，点开即可登录 Tailscale 并查看同步状态。\r\n它的服务名是 ClipHatchNet，不与官方 Tailscale 客户端抢名，两者可以并存。\r\n如果这台机器的网络已由别处提供（例如家里的路由器已经跑着 Tailscale 并通告了子网），\r\n安装时取消勾选「内置组网后端」，程序就只当普通 TCP 应用使用，不再装第二份 tailscaled。"
+!define MUI_WELCOMEPAGE_TEXT "本安装包将安装：$\r$\n$\r$\n  • Tailscale 1.104.7 内核组件（虚拟组网）$\r$\n  • ClipHatch ${VERSION}（跨机剪贴板与文件同步）$\r$\n$\r$\n装好后任务栏会出现 ClipHatch 图标，点开即可登录 Tailscale 并查看同步状态。\r\n它的服务名是 ClipHatchNet，不与官方 Tailscale 客户端抢名，两者可以并存。\r\n如果这台机器的网络已由别处提供（例如家里的路由器已经跑着 Tailscale 并通告了子网），\r\n安装时取消勾选「内置组网后端」，程序就只当普通 TCP 应用使用，不再装第二份 tailscaled。"
 
 !define MUI_FINISHPAGE_RUN "$INSTDIR\ClipHatch.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "立即启动 ClipHatch"
@@ -101,7 +101,11 @@ noMigrate:
   FileOpen $0 "C:\ProgramData\ClipHatch\start-backend.cmd" w
   FileWrite $0 "@echo off$\r$\nsc start ClipHatchNet$\r$\n"
   FileClose $0
+  FileOpen $0 "C:\ProgramData\ClipHatch\stop-backend.cmd" w
+  FileWrite $0 'sc stop ClipHatchNet >nul 2>nul$\r$\n'
+  FileClose $0
   nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Create /TN "ClipHatch-StartBackend" /TR "C:\ProgramData\ClipHatch\start-backend.cmd" /SC ONSTART /RU SYSTEM /RL HIGHEST /F'
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Create /TN "ClipHatch-StopBackend" /TR "C:\ProgramData\ClipHatch\stop-backend.cmd" /SC DAILY /ST 03:30 /RU SYSTEM /RL HIGHEST /F'
 SectionEnd
 
 Section "ClipHatch 核心" SecCore
@@ -146,6 +150,8 @@ Section "ClipHatch 核心" SecCore
   nsExec::ExecToLog '"$SYSDIR\sc.exe" delete ClipHatchNet'
   nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "ClipHatch-StartBackend" /F'
   nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "ClipHatch-NetRepair" /F'
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "ClipHatch-StopBackend" /F'
+  ExecWait '"$INSTDIR\ClipHatch.exe" --exit'
   nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="ClipHatch"'
   RMDir /r "$INSTDIR\Tailscale"
   backendKept:
