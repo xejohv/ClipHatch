@@ -4,7 +4,7 @@ Unicode true
 !include "x64.nsh"
 
 !define APPNAME "TailClip"
-!define VERSION "1.1"
+!define VERSION "1.2"
 !define PUBLISHER "TailClip"
 
 Name "${APPNAME}"
@@ -14,7 +14,7 @@ InstallDirRegKey HKLM "Software\${APPNAME}" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "1.1.0.0"
+VIProductVersion "1.2.0.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "${APPNAME} - Tailscale 与剪贴板/文件同步一体化客户端"
@@ -24,7 +24,7 @@ VIAddVersionKey "LegalCopyright" "GPL-3.0 / MIT"
 !define MUI_ICON "..\stage\icon.ico"
 !define MUI_UNICON "..\stage\icon.ico"
 !define MUI_WELCOMEPAGE_TITLE "TailClip 安装"
-!define MUI_WELCOMEPAGE_TEXT "本安装包将安装：$\r$\n$\r$\n  • Tailscale 1.104.7（虚拟组网，服务 + 客户端组件）$\r$\n  • TailClip 1.0（跨机剪贴板与文件同步）$\r$\n$\r$\n装好后任务栏会出现 TailClip 图标，点开即可登录 Tailscale 并查看同步状态。"
+!define MUI_WELCOMEPAGE_TEXT "本安装包将安装：$\r$\n$\r$\n  • Tailscale 1.104.7（虚拟组网，服务 + 客户端组件）$\r$\n  • TailClip 1.2（跨机剪贴板与文件同步）$\r$\n$\r$\n装好后任务栏会出现 TailClip 图标，点开即可登录 Tailscale 并查看同步状态。"
 
 !define MUI_FINISHPAGE_RUN "$INSTDIR\TailClip.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "立即启动 TailClip"
