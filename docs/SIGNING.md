@@ -1,5 +1,8 @@
 # 代码签名
 
+**决定：不购买证书。** 这个项目免费分享，不为分发付费；只走 SignPath Foundation（开源项目免费）。
+审核不过就保持未签名，用 `SHA256SUMS.txt` 让下载者自行校验，并在 README 里明说会被 SmartScreen 拦一次。
+
 当前所有安装包都**没有** Authenticode 签名。后果是：下载后 Windows SmartScreen 会拦一次
 「未知发布者」，用户必须点「更多信息 → 仍要运行」；企业环境可能直接被策略拒绝。
 
@@ -34,14 +37,14 @@
 4. 拿到签名后的 exe，再上传到 Release。签名后 SmartScreen 的「未知发布者」会消失，但
    信誉是累积的：新证书/新主体下载量少时仍可能出现「Windows 保护了你的电脑」，只是可以点「仍要运行」并显示发布者名称。
 
-## 方案 B：Certum 开源代码签名证书（要花钱，但自己持钥）
+## 方案 B：Certum 开源代码签名证书（要花钱，已排除）
 
 Certum 的 Open Source Code Signing 大约 €70/年，给开源项目用，证书进硬件/token。
 流程：下单 → 身份核验 → 拿到证书 → 在构建机上用 `signtool sign /tr http://timestamp.digicert.com /td sha256 /fd sha256` 签 `TailClip.exe` 与安装包。
 
 优点是自己完全掌控；缺点是每年续费、换机器要迁证书。
 
-## 方案 C：暂时不签
+## 方案 C：不签（SignPath 未通过时的落点）
 
 只在自己三台机器之间用，SmartScreen 点一次就过，不构成问题。公开发布则会长期背着这个提示。
 

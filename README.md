@@ -47,7 +47,8 @@ Windows 上把 Tailscale 组网与跨机剪贴板/文件投送合成一个客户
 | `Protocol/SecureInputProtocol.cs` | 从上游仓库携带的协议文件，来源见 `Protocol/PROVENANCE.md` |
 | `installer/tailclip.nsi` | NSIS 安装脚本 |
 | `tools/build-installer.sh` / `.ps1` | 一条命令出安装包（含依赖校验） |
-| `docs/SIGNING.md` | 代码签名的三种做法 |
+| `docs/SIGNING.md` | 代码签名的取舍（决定：不买证书，只申请免费的 SignPath） |
+| `docs/signpath-application.md` | 申请时可直接复制的文案 |
 
 ## 构建与打包
 
@@ -88,8 +89,15 @@ pwsh tools/sync-protocol.ps1            # 拉到本地并打印 diff
 `TailClip-StartTailscale` 计划任务。卸载会停掉并删除服务与计划任务，保留
 `%APPDATA%\TailClip` 与 `%LOCALAPPDATA%\TailClip\cache`。
 
-安装包目前**没有 Authenticode 签名**，首次运行会经过 SmartScreen（「未知发布者」）。
-签名方案见 `docs/SIGNING.md`。
+安装包目前**没有 Authenticode 签名**：首次运行时 SmartScreen 会拦一次「未知发布者」，
+点「更多信息 → 仍要运行」即可。没有签名就没有发布者信誉，所以从 Releases 下载后请先核对
+同目录的 `SHA256SUMS.txt`：
+
+```
+certutil -hashfile TailClip-1.2.1-win-x64-setup.exe SHA256
+```
+
+签名方案与取舍见 `docs/SIGNING.md`。
 
 ## 已知限制
 
