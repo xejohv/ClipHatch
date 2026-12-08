@@ -46,17 +46,33 @@ Windows 上把 Tailscale 组网与跨机剪贴板/文件投送合成一个客户
 | `Assets/dock.ico` | 悬浮条字形（便签 + 夹子）的位图来源，编译进程序 |
 | `Protocol/SecureInputProtocol.cs` | 从上游仓库携带的协议文件，来源见 `Protocol/PROVENANCE.md` |
 | `installer/tailclip.nsi` | NSIS 安装脚本 |
+| `tools/build-installer.sh` / `.ps1` | 一条命令出安装包（含依赖校验） |
+| `docs/SIGNING.md` | 代码签名的三种做法 |
 
-## 构建
+## 构建与打包
 
-需要 .NET 8 SDK。Windows 上直接构建，Linux 上要带 `-p:EnableWindowsTargeting=true`：
+一条命令，从源码到安装包。需要 .NET 8 SDK 与 NSIS（Debian/Ubuntu `apt-get install nsis`）：
+
+```
+./tools/build-installer.sh          # Linux / macOS / CI
+pwsh -File tools\build-installer.ps1   # Windows 本机
+```
+
+脚本做四件事：publish 单文件主程序、按固定哈希取回 Tailscale 1.104.7 的 Windows 二进制、
+装上图标、`makensis` 打包。产物 `out/TailClip-<版本>-win-x64-setup.exe`。
+CI 用 `.github/workflows/build.yml`，同样一条命令，构建结果可公开核对。
+
+Tailscale 二进制不随仓库分发（`stage/` 被忽略），构建时从
+`releases/download/deps-1.104.7/tailscale-1.104.7-win-x64.zip` 拉取并逐个文件校验 SHA256，
+取回的必须是同一份。它们的许可证随包附带：Tailscale 为 BSD-3-Clause，`wintun.dll` 为 Wintun 原许可。
+
+只做主程序、不打包时仍可直接：
 
 ```
 dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:EnableWindowsTargeting=true -o out/publish
 ```
 
-产物是单文件 `TailClip.exe`。`Assets\tailclip.ico` 以 `ExcludeFromSingleFile` 随包释放，
-`Assets\dock.ico` 是 `EmbeddedResource`，编进程序里读。
+`Assets\tailclip.ico` 以 `ExcludeFromSingleFile` 随包释放，`Assets\dock.ico` 是 `EmbeddedResource`，编进程序里读。
 
 `Protocol/SecureInputProtocol.cs` 是仓库内副本，构建不依赖任何外部仓库；要跟随上游更新时：
 
@@ -65,22 +81,15 @@ pwsh tools/sync-protocol.ps1 -Check     # 只看差异
 pwsh tools/sync-protocol.ps1            # 拉到本地并打印 diff
 ```
 
-## 打包安装器
+## 安装包内容
 
-安装器按「主程序 + Tailscale 二进制」一起装来设计，`stage/` 不随仓库分发，需自备：
+`installer/tailclip.nsi` 把主程序、`assets/tailclip.ico`、Tailscale 二进制、`LICENSE` 与
+`installer/使用说明.txt` 装进 `C:\Program Files\TailClip`，并创建 `Tailscale` 服务与
+`TailClip-StartTailscale` 计划任务。卸载会停掉并删除服务与计划任务，保留
+`%APPDATA%\TailClip` 与 `%LOCALAPPDATA%\TailClip\cache`。
 
-```
-stage/TailClip/TailClip.exe        ← 上一步的 publish 产物
-stage/TailClip/Assets/tailclip.ico
-stage/Tailscale/                   ← 官方 Tailscale Windows 包解出的 tailscaled.exe、tailscale.exe、wintun.dll
-stage/icon.ico                     ← 安装器图标（用 Assets/tailclip.ico）
-installer/使用说明.txt              ← 装完后随程序放在安装目录
-```
-
-然后 `makensis installer/tailclip.nsi`，输出到 `out/`。
-
-`stage/Tailscale/` 里的组件来自 Tailscale 官方发行包，遵循其自身许可证；
-`wintun.dll` 来自 Wintun，不得改名，随附其原始许可证。
+安装包目前**没有 Authenticode 签名**，首次运行会经过 SmartScreen（「未知发布者」）。
+签名方案见 `docs/SIGNING.md`。
 
 ## 已知限制
 
@@ -94,4 +103,7 @@ installer/使用说明.txt              ← 装完后随程序放在安装目录
 
 ## 许可证
 
-仓库尚未附带 LICENSE 文件。在补充之前，请勿假定本仓库的授权条款。
+MIT，见 `LICENSE`。安装包内也放了一份。
+
+随包分发的 Tailscale 二进制遵循其自身许可证（BSD-3-Clause），`wintun.dll` 遵循 Wintun 许可，
+两者原文都在安装目录的 `Tailscale\` 下。

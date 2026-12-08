@@ -5,6 +5,7 @@ TailClip 使用说明
   C:\Program Files\TailClip\TailClip.exe        主程序（单文件，内置 .NET 8 运行时）
   C:\Program Files\TailClip\Tailscale\          隧道后端 tailscaled.exe / tailscale.exe / wintun.dll
   C:\Program Files\TailClip\Assets\             图标
+  C:\Program Files\TailClip\LICENSE              MIT 许可证
   安装时会创建 Windows 服务 Tailscale，并建一个 SYSTEM 计划任务 TailClip-StartTailscale，
   开机把服务重新拉起。程序本身不需要管理员权限。
 

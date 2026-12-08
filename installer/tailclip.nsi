@@ -1,10 +1,10 @@
-Unicode true
+﻿Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
 
 !define APPNAME "TailClip"
-!define VERSION "1.2"
+!define VERSION "1.2.1"
 !define PUBLISHER "TailClip"
 
 Name "${APPNAME}"
@@ -14,17 +14,17 @@ InstallDirRegKey HKLM "Software\${APPNAME}" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "1.2.0.0"
+VIProductVersion "1.2.1.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "${APPNAME} - Tailscale 与剪贴板/文件同步一体化客户端"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "GPL-3.0 / MIT"
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 xejohv"
 
 !define MUI_ICON "..\stage\icon.ico"
 !define MUI_UNICON "..\stage\icon.ico"
 !define MUI_WELCOMEPAGE_TITLE "TailClip 安装"
-!define MUI_WELCOMEPAGE_TEXT "本安装包将安装：$\r$\n$\r$\n  • Tailscale 1.104.7（虚拟组网，服务 + 客户端组件）$\r$\n  • TailClip 1.2（跨机剪贴板与文件同步）$\r$\n$\r$\n装好后任务栏会出现 TailClip 图标，点开即可登录 Tailscale 并查看同步状态。"
+!define MUI_WELCOMEPAGE_TEXT "本安装包将安装：$\r$\n$\r$\n  • Tailscale 1.104.7（虚拟组网，服务 + 客户端组件）$\r$\n  • TailClip 1.2.1（跨机剪贴板与文件同步）$\r$\n$\r$\n装好后任务栏会出现 TailClip 图标，点开即可登录 Tailscale 并查看同步状态。"
 
 !define MUI_FINISHPAGE_RUN "$INSTDIR\TailClip.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "立即启动 TailClip"
@@ -32,6 +32,7 @@ VIAddVersionKey "LegalCopyright" "GPL-3.0 / MIT"
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "查看使用说明"
 
 !insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "..\LICENSE"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -62,6 +63,7 @@ Section "TailClip 核心" SecCore
   File "..\stage\Tailscale\tailscaled.exe"
   File "..\stage\Tailscale\wintun.dll"
   File "..\stage\Tailscale\wintun-LICENSE.txt"
+  File "..\stage\Tailscale\Tailscale-LICENSE.txt"
   ; TailClip 自己当宿主，不再分发官方 GUI 客户端；顺手清理旧版残留
   Delete "$INSTDIR\Tailscale\tailscale-ipn.exe"
 
@@ -79,6 +81,7 @@ Section "TailClip 核心" SecCore
   SetOutPath "$INSTDIR"
   File "..\stage\icon.ico"
   File "..\installer\使用说明.txt"
+  File "..\LICENSE"
 
   ; 清理上一版遗留的入口，避免新旧快捷方式并存
   Delete "$SMSTARTUP\TailClip 守护.lnk"
