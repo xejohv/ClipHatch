@@ -41,4 +41,4 @@ ClipHatch 1.3.5
 - 1.2　外观换代；投送进度改水位；去掉「暂停同步」整组
 - 1.1　文件改成「投送」：拖一次、选一台、对端领一次
 - 1.0　首个公开版
-完整说明见 https://github.com/xejohv/cliphatch/releases
+完整说明见 https://github.com/xejohv/ClipHatch/releases

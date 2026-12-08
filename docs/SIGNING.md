@@ -13,7 +13,7 @@
 给公开开源项目免费签 Windows 安装包，签名在它们的 CI 服务里完成，私钥不落到你手里。
 
 1. 到 https://signpath.org/apply 提交申请，填：
-   - 项目地址：`https://github.com/xejohv/cliphatch`
+   - 项目地址：`https://github.com/xejohv/ClipHatch`
    - 许可证：MIT（仓库根目录 `LICENSE`）
    - 产物类型：Windows NSIS installer（exe）
    - 说明一句：个人的跨机剪贴板/文件同步工具，非商业，无付费版本

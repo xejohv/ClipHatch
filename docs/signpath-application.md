@@ -6,7 +6,7 @@
 
 ## 项目信息
 
-- Repository: `https://github.com/xejohv/cliphatch`
+- Repository: `https://github.com/xejohv/ClipHatch`
 - License: MIT（仓库根目录 `LICENSE`，已在仓库中）
 - Project type: 个人开源项目，非商业，无付费版本、无公司主体
 - Artifact: Windows NSIS installer（`.exe`），一个主程序 + 一个安装包
