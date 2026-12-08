@@ -60,7 +60,7 @@ pwsh -File tools\build-installer.ps1   # Windows 本机
 
 脚本做四件事：publish 单文件主程序、按固定哈希取回 Tailscale 1.104.7 的 Windows 二进制、
 装上图标、`makensis` 打包。产物 `out/TailClip-<版本>-win-x64-setup.exe`。
-CI 用 `.github/workflows/build.yml`，同样一条命令，构建结果可公开核对。
+CI 模板在 `docs/ci-build.yml`，复制到 `.github/workflows/build.yml` 即生效（需要带 `workflow` 权限的令牌），跑的是同一条命令。
 
 Tailscale 二进制不随仓库分发（`stage/` 被忽略），构建时从
 `releases/download/deps-1.104.7/tailscale-1.104.7-win-x64.zip` 拉取并逐个文件校验 SHA256，
