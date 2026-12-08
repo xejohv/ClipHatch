@@ -1,4 +1,4 @@
-using ClipboardSync.WindowsInput;
+﻿using ClipboardSync.WindowsInput;
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -6,7 +6,7 @@ using System.IO;
 using System.IO.Pipes;
 using System.Threading;
 
-namespace TailClip;
+namespace ClipHatch;
 
 internal enum WindowsInputServiceState
 {
@@ -271,7 +271,7 @@ internal static class InputClientLog
     private static readonly object Gate = new();
     private static readonly string LogPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Clipboard Sync",
+        "ClipHatch",
         "input-client.log");
 
     internal static void Write(string message)

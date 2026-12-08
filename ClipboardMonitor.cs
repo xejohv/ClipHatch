@@ -8,7 +8,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 internal sealed class ClipboardMonitor : IDisposable
 {
@@ -17,7 +17,7 @@ internal sealed class ClipboardMonitor : IDisposable
 
     /// <summary>接收文件落盘的根目录。</summary>
     public string ReceiveRoot { get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TailClip", "Received");
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClipHatch", "Received");
     private string? lastSkippedKey;
 
     public event Action<ClipboardContent>? LocalContentChanged;
@@ -345,7 +345,7 @@ internal sealed class ClipboardMonitor : IDisposable
             }
             var bytes = ImageToPng(image);
             var signature = "image:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
-            var directory = Path.Combine(Path.GetTempPath(), "TailClip", "outbox");
+            var directory = Path.Combine(Path.GetTempPath(), "ClipHatch", "outbox");
             Directory.CreateDirectory(directory);
             var path = Path.Combine(directory, $"clipboard-{DateTime.Now:yyyyMMddHHmmssfff}-{Guid.NewGuid():N}.png");
             File.WriteAllBytes(path, bytes);

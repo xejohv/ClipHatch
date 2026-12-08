@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// <summary>
 /// 贴右边缘的紧凑面板：品牌头 + 「文本」「文件」两段。
@@ -69,7 +69,7 @@ internal sealed class ShellForm : Form
     public ShellForm(ContextMenuStrip source, Icon icon)
     {
         menu = source;
-        Text = "TailClip";
+        Text = "ClipHatch";
         Icon = icon;
         ShowInTaskbar = false;
         TopMost = true;

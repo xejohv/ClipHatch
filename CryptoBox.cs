@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace TailClip;
+namespace ClipHatch;
 
 internal static class CryptoBox
 {

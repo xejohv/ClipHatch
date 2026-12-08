@@ -10,7 +10,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Forms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 internal sealed class TrayAppContext : ApplicationContext
 {
@@ -30,6 +30,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem statusActionItem;
     private readonly ToolStripMenuItem dockVisibleItem;
     private readonly ToolStripMenuItem configureItem;
+    private readonly ToolStripMenuItem aboutItem;
     private readonly ToolStripMenuItem exitItem;
 
     private readonly Dictionary<string, PendingRowState> pendingOffers = [];
@@ -170,6 +171,7 @@ internal sealed class TrayAppContext : ApplicationContext
             (_, _) => ToggleLowBatterySleepPreventionGuard());
         configureItem = new ToolStripMenuItem(AppText.Text("menu.configure"), null, (_, _) => ShowConfiguration());
         configureItem.Tag = PanelHiddenTag;
+        aboutItem = new ToolStripMenuItem(AppText.Text("menu.about"), null, (_, _) => ShowAbout());
         exitItem = new ToolStripMenuItem(AppText.Text("menu.exit"), null, (_, _) => ExitThread());
         exitItem.Tag = PanelHiddenTag;
         peersItem = new ToolStripMenuItem(AppText.Text("menu.peers"));
@@ -491,7 +493,7 @@ internal sealed class TrayAppContext : ApplicationContext
         ListenForActivate();
         tailscale.Anchor = shellForm;
         tailscale.StateChanged += () => shellForm.RefreshView();
-        // TailClip 自己充当 tailscaled 的启动宿主：开机后把后端拉起来，不依赖 IPN。
+        // ClipHatch 自己充当 tailscaled 的启动宿主：开机后把后端拉起来，不依赖 IPN。
         tailscale.EnsureBackendNow();
         tailscale.Refresh();
 
@@ -656,6 +658,7 @@ internal sealed class TrayAppContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(dockVisibleItem);
         menu.Items.Add(configureItem);
+        menu.Items.Add(aboutItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
         return menu;
@@ -665,7 +668,7 @@ internal sealed class TrayAppContext : ApplicationContext
     {
         try
         {
-            var activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\TailClip.Activate");
+            var activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ClipHatch.Activate");
             Task.Run(() =>
             {
                 while (true)
@@ -822,43 +825,14 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private static Icon LoadTrayIcon()
     {
-        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "tailclip.ico");
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "cliphatch.ico");
         return File.Exists(iconPath) ? new Icon(iconPath) : SystemIcons.Application;
     }
 
-    private static void OpenProjectHomepage()
+    private void ShowAbout()
     {
-        // UseShellExecute is required to open a URL in the default browser on .NET Core+.
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://clipboardsync.fuzhuo.me")
-        {
-            UseShellExecute = true
-        });
-    }
-
-    private static void OpenFeedbackEmail()
-    {
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("mailto:qiudaomao@gmail.com?subject=Clipboard%20Sync%20Feedback")
-        {
-            UseShellExecute = true
-        });
-    }
-
-    private static void ShowAbout()
-    {
-        var version = Assembly.GetExecutingAssembly()
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
-            .InformationalVersion;
-
-        if (string.IsNullOrWhiteSpace(version))
-        {
-            version = Application.ProductVersion;
-        }
-
-        MessageBox.Show(
-            AppText.Format("about.message", AppText.Text("app.name"), version),
-            AppText.Format("about.title", AppText.Text("app.name")),
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
+        using var form = new AboutForm();
+        form.ShowDialog();
     }
 
     private int addressLogCount;
@@ -876,7 +850,7 @@ internal sealed class TrayAppContext : ApplicationContext
             try
             {
                 System.IO.File.AppendAllText(
-                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "tailclip-address.log"),
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cliphatch-address.log"),
                     $"#{addressLogCount} selfIp=[{tailscale.SelfIp}] server=[{NetworkAddress.ServerAddress(config.Port)}] status=[{status}]\r\n");
             }
             catch
@@ -2106,7 +2080,7 @@ internal sealed class TrayAppContext : ApplicationContext
         SyncInputConfig();
     }
 
-    /// <summary>服务端一键复制：tailclip://主机:端口?pwd=密码，粘到另一台机器即可。</summary>
+    /// <summary>服务端一键复制：cliphatch://主机:端口?pwd=密码，粘到另一台机器即可。</summary>
     private void ShareConnection()
     {
         var code = ConnectionCode.Encode(NetworkAddress.HostAddress(), config.Port, config.Password);
@@ -2191,7 +2165,7 @@ internal sealed class TrayAppContext : ApplicationContext
         // 投送模式：文件不再落到用户配置的接收目录，统一进内部缓存。
         // 单槽位——新任务进来顶掉旧的，所以这块目录永远只有一条。
         fileTransferCoordinator.SetReceiveRoot(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TailClip", "cache"));
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClipHatch", "cache"));
         fileTransferCoordinator.AutoAccept = true;
     }
 
@@ -2516,7 +2490,7 @@ internal sealed class TrayAppContext : ApplicationContext
     }
 
     private const string RunRegistryKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string RunRegistryValueName = "TailClip";
+    private const string RunRegistryValueName = "ClipHatch";
     private const string LegacyRunRegistryValueName = "ClipboardSync";
 
     /// An existing launch-at-login entry keeps working across updates only while the executable

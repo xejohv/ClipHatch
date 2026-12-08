@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 internal sealed class InputSharingCoordinator : IDisposable
 {

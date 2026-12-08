@@ -4,7 +4,7 @@
 #   ./tools/build-installer.sh
 #
 # 需要：.NET 8 SDK、makensis（Debian/Ubuntu: apt-get install nsis）、curl、unzip、sha256sum。
-# 产物：out/TailClip-<版本>-win-x64-setup.exe
+# 产物：out/ClipHatch-<版本>-win-x64-setup.exe
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,25 +12,25 @@ cd "$ROOT"
 
 DOTNET="${DOTNET:-dotnet}"
 TS_VERSION="1.104.7"
-DEPS_URL="${DEPS_URL:-https://github.com/xejohv/tailclip/releases/download/deps-${TS_VERSION}/tailscale-${TS_VERSION}-win-x64.zip}"
+DEPS_URL="${DEPS_URL:-https://github.com/xejohv/cliphatch/releases/download/deps-${TS_VERSION}/tailscale-${TS_VERSION}-win-x64.zip}"
 DEPS_SHA256="33b5e96a092b2d7edb9514ae9528f6e4117836d5880f3c18d72266b5158866e4"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "缺少 $1" >&2; exit 1; }; }
 need "$DOTNET"; need makensis; need curl; need unzip; need sha256sum
 
 echo "== 1/4 publish 主程序"
-rm -rf stage/TailClip
-"$DOTNET" publish TailClip.csproj -c Release -r win-x64 --self-contained true \
+rm -rf stage/ClipHatch
+"$DOTNET" publish ClipHatch.csproj -c Release -r win-x64 --self-contained true \
   -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true \
-  -p:EnableWindowsTargeting=true -o stage/TailClip
+  -p:EnableWindowsTargeting=true -o stage/ClipHatch
 
 echo "== 2/4 Tailscale ${TS_VERSION} 二进制"
 if [ ! -f stage/Tailscale/tailscaled.exe ]; then
   mkdir -p stage/Tailscale
   echo "   下载 $DEPS_URL"
-  curl -fL --retry 3 -o /tmp/tailclip-deps.zip "$DEPS_URL"
-  echo "$DEPS_SHA256  /tmp/tailclip-deps.zip" | sha256sum -c -
-  unzip -oq /tmp/tailclip-deps.zip -d stage/Tailscale
+  curl -fL --retry 3 -o /tmp/cliphatch-deps.zip "$DEPS_URL"
+  echo "$DEPS_SHA256  /tmp/cliphatch-deps.zip" | sha256sum -c -
+  unzip -oq /tmp/cliphatch-deps.zip -d stage/Tailscale
 fi
 
 # 逐文件校验：手头这份二进制是不是构建时固定下来的那一份
@@ -52,11 +52,11 @@ a7ca6186a7963a0a60740f6047760eecd7a0234e8c38bd7e1e0bbcb324bda45b Tailscale-LICEN
 HASHES
 
 echo "== 3/4 安装器图标"
-cp Assets/tailclip.ico stage/icon.ico
+cp Assets/cliphatch.ico stage/icon.ico
 
 echo "== 4/4 NSIS 打包"
 mkdir -p out
-makensis installer/tailclip.nsi
+makensis installer/cliphatch.nsi
 
 echo
 echo "完成："

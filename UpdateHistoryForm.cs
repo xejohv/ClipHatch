@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 
-namespace TailClip;
+namespace ClipHatch;
 
 internal sealed record UpdateHistoryEntry(
     string Version,

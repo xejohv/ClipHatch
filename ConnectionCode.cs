@@ -1,14 +1,17 @@
-using System;
+﻿using System;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// <summary>
-/// 「连接信息」分享码：tailclip://主机:端口?pwd=密码。
+/// 「连接信息」分享码：cliphatch://主机:端口?pwd=密码。
 /// 服务端一键复制，客户端粘一下就能连上，省去手抄 IP、端口和密码。
 /// </summary>
 internal static class ConnectionCode
 {
-    public const string Prefix = "tailclip://";
+    public const string Prefix = "cliphatch://";
+
+    /// <summary>1.2 及更早版本导出的分享码是这个前缀，改名后仍要认得。</summary>
+    public const string LegacyPrefix = "tailclip://";
     public const int DefaultPort = 8787;
 
     public static string Encode(string? host, int port, string? password)
@@ -35,10 +38,17 @@ internal static class ConnectionCode
         }
 
         var raw = text.Replace("\r", " ").Replace("\n", " ").Trim();
+        var prefixLength = Prefix.Length;
         var scheme = raw.IndexOf(Prefix, StringComparison.OrdinalIgnoreCase);
+        if (scheme < 0)
+        {
+            scheme = raw.IndexOf(LegacyPrefix, StringComparison.OrdinalIgnoreCase);
+            prefixLength = LegacyPrefix.Length;
+        }
+
         if (scheme >= 0)
         {
-            raw = raw[(scheme + Prefix.Length)..].Trim();
+            raw = raw[(scheme + prefixLength)..].Trim();
         }
 
         var query = "";

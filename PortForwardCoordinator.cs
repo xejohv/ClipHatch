@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// Runs the port-forward data plane. For every enabled rule whose "In" side is this device it
 /// listens on that TCP port, and tunnels each accepted connection to the rule's "Out" device as

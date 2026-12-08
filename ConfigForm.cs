@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 internal sealed class ConfigForm : Form
 {

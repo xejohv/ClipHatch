@@ -4,7 +4,7 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// The "Port Forward" dialog: a table of forward rules, each mapping In (a device + listen port) to
 /// Out (another device + host + port), with an optional note. Each row shows a live status light

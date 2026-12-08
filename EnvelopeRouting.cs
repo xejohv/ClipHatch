@@ -1,6 +1,6 @@
 using System;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// Just the routing hints of an encrypted envelope, for relays that must not (and cannot) decrypt.
 internal sealed class EnvelopeRouting

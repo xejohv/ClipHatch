@@ -1,7 +1,7 @@
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// <summary>
 /// 设备列表里用绿色文字标"这台能用"，可系统默认的选中底色是深蓝，绿字压上去几乎看不见。

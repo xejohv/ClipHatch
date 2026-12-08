@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -10,7 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// <summary>
 /// Tailscale 菜单组：状态、登录、断开。
@@ -122,7 +122,7 @@ internal sealed class TailscaleMenuController
     private string Exe(string name) => Path.Combine(tailscaleDir, name);
 
     /// <summary>
-    /// TailClip 就是 tailscaled 的启动宿主，不再依赖 tailscale-ipn.exe 这个 GUI 进程。
+    /// ClipHatch 就是 tailscaled 的启动宿主，不再依赖 tailscale-ipn.exe 这个 GUI 进程。
     /// 做法：把 Windows 的 unattended 模式（ForceDaemon）写进 prefs，后端没在跑时用 up 拉起来，
     /// tailscaled 之后就会自己保持 Running，退出界面也不影响隧道。
     /// </summary>
@@ -168,7 +168,7 @@ internal sealed class TailscaleMenuController
 
     private bool AreServicesRunning()
     {
-        var output = RunCapture(SystemExe("sc.exe"), "query", "Tailscale");
+        var output = RunCapture(SystemExe("sc.exe"), "query", "ClipHatchNet");
         return output.Contains("RUNNING", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -190,7 +190,7 @@ internal sealed class TailscaleMenuController
 
         lastServiceKick = DateTime.UtcNow;
         Trace("svc stopped, trying sc start");
-        RunCapture(SystemExe("sc.exe"), "start", "Tailscale");
+        RunCapture(SystemExe("sc.exe"), "start", "ClipHatchNet");
         Thread.Sleep(1200);
         if (AreServicesRunning())
         {
@@ -198,7 +198,7 @@ internal sealed class TailscaleMenuController
             return;
         }
 
-        RunCapture(SystemExe("schtasks.exe"), "/run", "/tn", "TailClip-StartTailscale");
+        RunCapture(SystemExe("schtasks.exe"), "/run", "/tn", "ClipHatch-StartBackend");
         Thread.Sleep(1500);
         Trace(AreServicesRunning() ? "svc started by scheduled task" : "svc still down");
     }
@@ -289,7 +289,7 @@ internal sealed class TailscaleMenuController
         action();
     }
 
-    /// <summary>后台刷新状态；发现后端没起来就由 TailClip 拉起（不再启动 IPN）。</summary>
+    /// <summary>后台刷新状态；发现后端没起来就由 ClipHatch 拉起（不再启动 IPN）。</summary>
     public void Refresh()
     {
         if (refreshing)
@@ -578,7 +578,7 @@ internal sealed class TailscaleMenuController
     {
         try
         {
-            var path = Path.Combine(Path.GetTempPath(), "tailclip-tailscale.log");
+            var path = Path.Combine(Path.GetTempPath(), "cliphatch-tailscale.log");
             File.AppendAllText(path, DateTime.Now.ToString("s") + " " + message + Environment.NewLine);
         }
         catch

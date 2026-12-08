@@ -2,7 +2,7 @@ using System;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// Binary wire format for the two large-payload sync messages: a clipboard image and a
 /// file-transfer chunk. Like <see cref="TunnelFrame"/>, it keeps a big opaque blob off the JSON

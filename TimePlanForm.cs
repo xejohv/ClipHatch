@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// <summary>
 /// The weekly sleep-prevention schedule editor: 7 day rows x 24 hour columns. Edits commit on

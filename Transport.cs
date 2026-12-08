@@ -11,7 +11,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// Names the WebSocket subprotocol that marks a connection as the dedicated low-latency input
 /// channel. Both sides speak the same wire format on either connection; the split only exists so

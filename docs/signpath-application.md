@@ -6,7 +6,7 @@
 
 ## 项目信息
 
-- Repository: `https://github.com/xejohv/tailclip`
+- Repository: `https://github.com/xejohv/cliphatch`
 - License: MIT（仓库根目录 `LICENSE`，已在仓库中）
 - Project type: 个人开源项目，非商业，无付费版本、无公司主体
 - Artifact: Windows NSIS installer（`.exe`），一个主程序 + 一个安装包
@@ -14,7 +14,7 @@
 
 ## 描述（可直接粘贴，英文）
 
-> TailClip is a personal, non-commercial Windows client that combines Tailscale networking with
+> ClipHatch is a personal, non-commercial Windows client that combines Tailscale networking with
 > cross-machine clipboard and file transfer. It's MIT licensed, has no paid tier and no company
 > behind it; I build and use it for my own machines and publish it for anyone who finds it useful.
 > The release artifact is a single NSIS installer built from source in GitHub Actions, and the

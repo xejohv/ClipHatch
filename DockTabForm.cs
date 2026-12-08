@@ -9,7 +9,7 @@ using System.Text.Json;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// <summary>
 /// 屏幕右边缘的小悬浮条：常驻、不进任务栏、不进 Alt+Tab，点一下开/关面板，按住可上下拖动。
@@ -95,7 +95,7 @@ internal sealed class DockTabForm : Form
 
     public DockTabForm()
     {
-        Text = "TailClip 悬浮条";
+        Text = "ClipHatch 悬浮条";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
@@ -477,7 +477,7 @@ internal sealed class DockTabForm : Form
     }
 
     private static string StatePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TailClip", "dock.json");
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClipHatch", "dock.json");
 
     private int LoadSavedTop(Rectangle area)
     {
@@ -847,7 +847,7 @@ internal sealed class DockTabForm : Form
         try
         {
             using var stream = Assembly.GetExecutingAssembly()
-                .GetManifestResourceStream("TailClip.Assets.dock.ico");
+                .GetManifestResourceStream("ClipHatch.Assets.dock.ico");
             if (stream is null)
             {
                 return null;

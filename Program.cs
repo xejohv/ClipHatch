@@ -4,7 +4,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 internal static class Program
 {
@@ -43,13 +43,13 @@ internal static class Program
     private static void Main()
     {
         // 一个图标一个进程：第二个实例只负责把已有的面板叫到前面，然后立即退出。
-        instanceMutex = new Mutex(true, @"Local\TailClip.SingleInstance", out var isFirst);
+        instanceMutex = new Mutex(true, @"Local\ClipHatch.SingleInstance", out var isFirst);
         if (!isFirst)
         {
             // 首选：通知第一个实例自己把面板显示出来（跨进程只能发信号，不能直接调窗体）。
             try
             {
-                using var activate = EventWaitHandle.OpenExisting(@"Local\TailClip.Activate");
+                using var activate = EventWaitHandle.OpenExisting(@"Local\ClipHatch.Activate");
                 activate.Set();
                 return;
             }

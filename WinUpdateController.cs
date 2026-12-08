@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Globalization;
 using System.Net;
 using System.Text;
@@ -9,11 +9,11 @@ using NetSparkleUpdater.Enums;
 using NetSparkleUpdater.SignatureVerifiers;
 using NetSparkleUpdater.UI.WinForms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 internal sealed class WinUpdateController : IDisposable
 {
-    private const string AppCastUrl = "https://raw.githubusercontent.com/xejohv/tailclip/main/appcast/win-appcast.xml";
+    private const string AppCastUrl = "https://raw.githubusercontent.com/xejohv/cliphatch/main/appcast/win-appcast.xml";
     /// Fallback feeds for networks where GitHub is unreachable, in preference order: the
     /// self-hosted mirror published by push.sh (serves the installer itself too), then a
     /// jsDelivr-served copy whose enclosure goes through a GitHub download proxy. Each feed's
@@ -21,7 +21,7 @@ internal sealed class WinUpdateController : IDisposable
     /// signature check protects the download wherever it comes from.
     private static readonly string[] FallbackAppCastUrls =
     [
-        "https://cdn.jsdelivr.net/gh/xejohv/tailclip@main/appcast/win-appcast-mirror.xml"
+        "https://cdn.jsdelivr.net/gh/xejohv/cliphatch@main/appcast/win-appcast-mirror.xml"
     ];
     private const string PublicKey = "k7ZwP3uSV9hMzqL9PRWagywMtMiXWibcz6QyrFKprtI=";
 
@@ -365,7 +365,7 @@ internal sealed class WinUpdateController : IDisposable
         private static readonly object SyncRoot = new();
         private static readonly string LogPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Clipboard Sync",
+            "ClipHatch",
             "updater.log");
 
         public FileLogWriter()

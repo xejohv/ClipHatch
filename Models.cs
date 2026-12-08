@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace TailClip;
+namespace ClipHatch;
 
 internal static class ClipboardLimits
 {
@@ -200,7 +200,7 @@ internal sealed class AppConfig
     /// to work with it.
     public string SleepPreventionTimePlan { get; set; } = new SleepTimePlan().StorageValue;
     public bool DisableSleepPreventionBelow20PercentOnBattery { get; set; }
-    /// <summary>接收文件的保存根目录；空字符串表示用默认的 %APPDATA%\TailClip\Received。</summary>
+    /// <summary>接收文件的保存根目录；空字符串表示用默认的 %APPDATA%\ClipHatch\Received。</summary>
     public string ReceiveDirectory { get; set; } = "";
 
     /// <summary>右键「显示悬浮窗」取消勾选后记在这里，下次启动不再自己冒出来。</summary>
@@ -211,7 +211,7 @@ internal sealed class AppConfig
 
     /// <summary>接收文件的根目录：配置为空时回落到应用数据目录。</summary>
     public string ReceiveRoot => string.IsNullOrWhiteSpace(ReceiveDirectory)
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TailClip", "Received")
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClipHatch", "Received")
         : ReceiveDirectory;
 
     public void Normalize()
@@ -531,7 +531,7 @@ internal sealed class ScreenLayoutStore
         get
         {
             var root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            return Path.Combine(root, "TailClip", "screenLayout.json");
+            return Path.Combine(root, "ClipHatch", "screenLayout.json");
         }
     }
 
@@ -620,7 +620,7 @@ internal sealed class PortForwardStore
         get
         {
             var root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            return Path.Combine(root, "TailClip", "portForwards.json");
+            return Path.Combine(root, "ClipHatch", "portForwards.json");
         }
     }
 
@@ -956,7 +956,7 @@ internal static class ConfigStore
         get
         {
             var root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            return Path.Combine(root, "TailClip", "config.json");
+            return Path.Combine(root, "ClipHatch", "config.json");
         }
     }
 
@@ -975,7 +975,7 @@ internal static class ConfigStore
         }
         catch (Exception ex)
         {
-            throw new InvalidDataException($"Failed to load Clipboard Sync configuration from {ConfigPath}.", ex);
+            throw new InvalidDataException($"Failed to load ClipHatch configuration from {ConfigPath}.", ex);
         }
 
         var defaults = new AppConfig();

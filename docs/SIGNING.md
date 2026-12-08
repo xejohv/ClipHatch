@@ -13,7 +13,7 @@
 给公开开源项目免费签 Windows 安装包，签名在它们的 CI 服务里完成，私钥不落到你手里。
 
 1. 到 https://signpath.org/apply 提交申请，填：
-   - 项目地址：`https://github.com/xejohv/tailclip`
+   - 项目地址：`https://github.com/xejohv/cliphatch`
    - 许可证：MIT（仓库根目录 `LICENSE`）
    - 产物类型：Windows NSIS installer（exe）
    - 说明一句：个人的跨机剪贴板/文件同步工具，非商业，无付费版本
@@ -26,7 +26,7 @@
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: '<组织 id>'
-          project-slug: 'tailclip'
+          project-slug: 'cliphatch'
           signing-policy-slug: 'release-signing'
           artifact-configuration-slug: 'nsis-installer'
           github-artifact-id: '<上一步 upload-artifact 的 id>'
@@ -40,7 +40,7 @@
 ## 方案 B：Certum 开源代码签名证书（要花钱，已排除）
 
 Certum 的 Open Source Code Signing 大约 €70/年，给开源项目用，证书进硬件/token。
-流程：下单 → 身份核验 → 拿到证书 → 在构建机上用 `signtool sign /tr http://timestamp.digicert.com /td sha256 /fd sha256` 签 `TailClip.exe` 与安装包。
+流程：下单 → 身份核验 → 拿到证书 → 在构建机上用 `signtool sign /tr http://timestamp.digicert.com /td sha256 /fd sha256` 签 `ClipHatch.exe` 与安装包。
 
 优点是自己完全掌控；缺点是每年续费、换机器要迁证书。
 

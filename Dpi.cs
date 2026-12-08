@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// <summary>
 /// 高 DPI 适配：界面代码一律按 96 DPI 的设计尺寸书写，运行到 125%/150% 时

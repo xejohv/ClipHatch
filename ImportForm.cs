@@ -2,7 +2,7 @@ using System;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// <summary>客户端导入连接信息：粘贴服务端复制出来的那串，解析成 主机/端口/密码。</summary>
 internal sealed class ImportForm : Form

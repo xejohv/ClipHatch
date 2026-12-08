@@ -30,5 +30,5 @@ pwsh tools/sync-protocol.ps1 -UpstreamPath <另一个检出目录>\SecureInputPr
 ## 命名空间说明
 
 文件内的 `namespace ClipboardSync.WindowsInput` 是刻意保留的：它标识的是线协议血统，
-不是产品名。产品对外已统一为 TailClip，但改这个命名空间会让本副本与上游产生无意义的
+不是产品名。产品对外已统一为 ClipHatch，但改这个命名空间会让本副本与上游产生无意义的
 永久差异，每次同步都要手工合并。

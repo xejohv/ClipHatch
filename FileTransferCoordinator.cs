@@ -5,7 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// Runs chunked, targeted file transfers over the sync transport. The sender streams each file
 /// off disk in fixed-size chunks with a small acknowledgement window (so a slow peer applies
@@ -45,7 +45,7 @@ internal sealed class FileTransferCoordinator : IDisposable
     private readonly object sync = new();
     private string deviceId = "";
     private string receiveRoot = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TailClip", "Received");
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClipHatch", "Received");
     private OutgoingTransfer? outgoing;
     private bool autoAccept;
     private readonly Dictionary<string, IncomingTransfer> incoming = [];

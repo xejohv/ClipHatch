@@ -2,7 +2,7 @@ using System;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace TailClip;
+namespace ClipHatch;
 
 /// Binary wire format for port-forward "data" frames.
 ///

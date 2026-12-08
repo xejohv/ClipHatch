@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -7,7 +7,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace TailClip;
+namespace ClipHatch;
 
 // Persisted as integers in config.json, so new members must be appended: inserting one would
 // silently reinterpret every saved configuration.
@@ -199,7 +199,7 @@ internal sealed class SleepPreventionController : IDisposable
             if (expiresAt <= DateTimeOffset.UtcNow)
             {
                 ApplySelection(SleepPreventionDuration.Disabled, null);
-                Trace.WriteLine("Sleep prevention selection expired while Clipboard Sync was not running.");
+                Trace.WriteLine("Sleep prevention selection expired while ClipHatch was not running.");
                 return true;
             }
         }
