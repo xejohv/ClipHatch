@@ -2,9 +2,10 @@
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
 
 !define APPNAME "ClipHatch"
-!define VERSION "1.3.1"
+!define VERSION "1.3.2"
 !define PUBLISHER "ClipHatch"
 
 Name "${APPNAME}"
@@ -14,7 +15,7 @@ InstallDirRegKey HKLM "Software\${APPNAME}" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "1.3.1.0"
+VIProductVersion "1.3.2.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "${APPNAME} - Tailscale 与剪贴板/文件同步一体化客户端"
@@ -24,7 +25,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 xejohv"
 !define MUI_ICON "..\stage\icon.ico"
 !define MUI_UNICON "..\stage\icon.ico"
 !define MUI_WELCOMEPAGE_TITLE "ClipHatch 安装"
-!define MUI_WELCOMEPAGE_TEXT "本安装包将安装：$\r$\n$\r$\n  • Tailscale 1.104.7 内核组件（虚拟组网）$\r$\n  • ClipHatch 1.3.1（跨机剪贴板与文件同步）$\r$\n$\r$\n装好后任务栏会出现 ClipHatch 图标，点开即可登录 Tailscale 并查看同步状态。\r\n它的服务名是 ClipHatchNet，不与官方 Tailscale 客户端抢名，两者可以并存。\r\n如果这台机器的网络已由别处提供（例如家里的路由器已经跑着 Tailscale 并通告了子网），\r\n安装时取消勾选「内置组网后端」，程序就只当普通 TCP 应用使用，不再装第二份 tailscaled。"
+!define MUI_WELCOMEPAGE_TEXT "本安装包将安装：$\r$\n$\r$\n  • Tailscale 1.104.7 内核组件（虚拟组网）$\r$\n  • ClipHatch 1.3.2（跨机剪贴板与文件同步）$\r$\n$\r$\n装好后任务栏会出现 ClipHatch 图标，点开即可登录 Tailscale 并查看同步状态。\r\n它的服务名是 ClipHatchNet，不与官方 Tailscale 客户端抢名，两者可以并存。\r\n如果这台机器的网络已由别处提供（例如家里的路由器已经跑着 Tailscale 并通告了子网），\r\n安装时取消勾选「内置组网后端」，程序就只当普通 TCP 应用使用，不再装第二份 tailscaled。"
 
 !define MUI_FINISHPAGE_RUN "$INSTDIR\ClipHatch.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "立即启动 ClipHatch"
@@ -40,12 +41,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 xejohv"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-Function .onInit
-  ${IfNot} ${RunningX64}
-    MessageBox MB_ICONSTOP "本安装包仅支持 64 位 Windows。"
-    Abort
-  ${EndIf}
-FunctionEnd
+
 
 Section "准备" SecPrep
   SectionIn RO
@@ -72,8 +68,31 @@ Section /o "内置组网后端（Tailscale）" SecBackend
   ; ClipHatch 自己当宿主，不再分发官方 GUI 客户端；顺手清理旧版残留
   Delete "$INSTDIR\Tailscale\tailscale-ipn.exe"
 
+  ; 1.3.0/1.3.1 的服务把登录态写在 ClipHatch 目录下，1.3.2 起统一用 Tailscale 默认目录。
+  ; 默认目录没有可用状态（不存在或已被写成空壳 {}）时，把旧文件搬过去，避免升级后掉登录。
+  IfFileExists "C:\ProgramData\Tailscale\server-state.conf" 0 migrateState
+  ClearErrors
+  FileOpen $1 "C:\ProgramData\Tailscale\server-state.conf" r
+  IfErrors migrateState
+  FileRead $1 $2 200
+  FileClose $1
+  StrLen $3 $2
+  IntCmp $3 100 noMigrate migrateState noMigrate
+migrateState:
+  IfFileExists "C:\ProgramData\ClipHatch\server-state.conf" 0 noMigrate
+  ClearErrors
+  FileOpen $1 "C:\ProgramData\ClipHatch\server-state.conf" r
+  IfErrors noMigrate
+  FileRead $1 $2 200
+  FileClose $1
+  StrLen $3 $2
+  IntCmp $3 100 noMigrate 0 0
+  CreateDirectory "C:\ProgramData\Tailscale"
+  CopyFiles /SILENT "C:\ProgramData\ClipHatch\server-state.conf" "C:\ProgramData\Tailscale\server-state.conf"
+noMigrate:
+
   ; Tailscale 服务：显式关闭状态加密，避免无 TPM 的机器写不进登录态
-  nsExec::ExecToLog '"$SYSDIR\sc.exe" create ClipHatchNet binPath= $\"$INSTDIR\Tailscale\tailscaled.exe --state=C:\ProgramData\ClipHatch\server-state.conf --encrypt-state=false$\" start= auto'
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" create ClipHatchNet binPath= $\"$INSTDIR\Tailscale\tailscaled.exe --encrypt-state=false$\" start= auto'
   nsExec::ExecToLog '"$SYSDIR\sc.exe" description ClipHatchNet "ClipHatch tunnel service"'
   nsExec::ExecToLog '"$SYSDIR\sc.exe" start ClipHatchNet'
 
@@ -159,3 +178,22 @@ Section "Uninstall"
   ReadEnvStr $0 PROGRAMDATA
   RMDir /r "$0\ClipHatch"
 SectionEnd
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_ICONSTOP "本安装包仅支持 64 位 Windows。"
+    Abort
+  ${EndIf}
+
+  ; 可选段在静默安装(/S)下默认不执行，这里显式选中，保证 /S 装出来的还是完整形态。
+  ; 需要「外部组网」部署时用 /S /NOBACKEND，程序只当普通 TCP 应用。
+  StrCpy $R1 "0"
+  ${GetParameters} $R2
+  ClearErrors
+  ${GetOptions} $R2 "/NOBACKEND" $R1
+  ${If} ${Errors}
+    SectionSetFlags ${SecBackend} ${SF_SELECTED}
+  ${Else}
+    SectionSetFlags ${SecBackend} 0
+  ${EndIf}
+FunctionEnd
