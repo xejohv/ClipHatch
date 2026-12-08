@@ -5,7 +5,7 @@
 !include "FileFunc.nsh"
 
 !define APPNAME "ClipHatch"
-!define VERSION "1.3.2"
+!define VERSION "1.3.3"
 !define PUBLISHER "ClipHatch"
 
 Name "${APPNAME}"
@@ -15,7 +15,7 @@ InstallDirRegKey HKLM "Software\${APPNAME}" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "1.3.2.0"
+VIProductVersion "1.3.3.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "${APPNAME} - Tailscale 与剪贴板/文件同步一体化客户端"
@@ -123,12 +123,30 @@ Section "ClipHatch 核心" SecCore
   File "..\installer\使用说明.txt"
   File "..\LICENSE"
 
+  ; 外部组网形态下的"自检能自己修"：安装时以管理员身份把动作写进一个 SYSTEM 任务，
+  ; 程序运行时只是 schtasks /Run 它，所以普通权限也能改 accept-routes、补防火墙，不弹 UAC。
+  CreateDirectory "C:\ProgramData\ClipHatch"
+  FileOpen $0 "C:\ProgramData\ClipHatch\net-repair.cmd" w
+  FileWrite $0 '@echo off$\r$\n'
+  FileWrite $0 'sc start ClipHatchNet >nul 2>nul$\r$\n'
+  FileWrite $0 'netsh advfirewall firewall add rule name=$\"ClipHatch$\" dir=in action=allow program=$\"%ProgramFiles%\ClipHatch\ClipHatch.exe$\" enable=yes profile=any >nul$\r$\n'
+  FileWrite $0 'set TS=$\r$\n'
+  FileWrite $0 'if exist $\"%ProgramFiles%\ClipHatch\Tailscale\tailscale.exe$\" set TS=%ProgramFiles%\ClipHatch\Tailscale\tailscale.exe$\r$\n'
+  FileWrite $0 'if not defined TS if exist $\"%ProgramFiles%\Tailscale\tailscale.exe$\" set TS=%ProgramFiles%\Tailscale\tailscale.exe$\r$\n'
+  FileWrite $0 'if defined TS $\"%TS%$\" set --accept-routes=true >nul 2>nul$\r$\n'
+  FileClose $0
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Create /TN "ClipHatch-NetRepair" /TR "C:\ProgramData\ClipHatch\net-repair.cmd" /SC DAILY /ST 03:00 /RU SYSTEM /RL HIGHEST /F'
+  ; 入站放行按程序走，端口改了也不用再动防火墙
+  nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="ClipHatch" dir=in action=allow program="$INSTDIR\ClipHatch.exe" enable=yes profile=any'
+
   ; 这次没勾后端：把上一版留下的后端文件、服务与计划任务一并清掉，别让程序误判成内置模式
   SectionGetFlags ${SecBackend} $0
   IntCmp $0 ${SF_SELECTED} backendKept
   nsExec::ExecToLog '"$SYSDIR\sc.exe" stop ClipHatchNet'
   nsExec::ExecToLog '"$SYSDIR\sc.exe" delete ClipHatchNet'
   nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "ClipHatch-StartBackend" /F'
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "ClipHatch-NetRepair" /F'
+  nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="ClipHatch"'
   RMDir /r "$INSTDIR\Tailscale"
   backendKept:
 

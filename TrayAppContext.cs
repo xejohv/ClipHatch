@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Forms;
@@ -58,6 +59,10 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem peersItem;
     private readonly ToolStripMenuItem shareConnectionItem;
     private readonly ToolStripMenuItem importConnectionItem;
+    private readonly ToolStripMenuItem netCheckItem;
+    private bool netStartupChecked;
+    private bool netRepairAttempted;
+    private bool netNoticePending;
     private DateTime lastShareAt = DateTime.MinValue;
     private readonly FileTransferCoordinator fileTransferCoordinator = new();
     private readonly ClipboardMonitor clipboardMonitor;
@@ -178,6 +183,7 @@ internal sealed class TrayAppContext : ApplicationContext
         shareConnectionItem = new ToolStripMenuItem(AppText.Text("menu.shareConnection"), null, (_, _) => ShareConnection());
         shareConnectionItem.Tag = PanelHiddenTag;
         importConnectionItem = new ToolStripMenuItem(AppText.Text("menu.importConnection"), null, (_, _) => ImportConnection());
+        netCheckItem = new ToolStripMenuItem(AppText.Text("menu.netSelfCheck"), null, async (_, _) => await RunNetSelfCheckAsync(true));
         importConnectionItem.Tag = PanelHiddenTag;
         trayIcon = LoadTrayIcon();
         tailscale = new TailscaleMenuController();
@@ -209,7 +215,18 @@ internal sealed class TrayAppContext : ApplicationContext
             ContextMenuStrip = trayMenu
         };
         notifyIcon.MouseUp += OnNotifyIconMouseUp;
-        notifyIcon.BalloonTipClicked += (_, _) => RevealPendingReceived();
+        notifyIcon.BalloonTipClicked += (_, _) =>
+        {
+            // 自检失败的那条提示点了要跳去管理后台批准子网路由，别当成收文件的提示。
+            if (netNoticePending)
+            {
+                netNoticePending = false;
+                NetProbe.OpenAdminPage();
+                return;
+            }
+
+            RevealPendingReceived();
+        };
 
         clipboardMonitor = new ClipboardMonitor();
         ApplyStorageSettings();
@@ -673,6 +690,7 @@ internal sealed class TrayAppContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(dockVisibleItem);
         menu.Items.Add(configureItem);
+        menu.Items.Add(netCheckItem);
         menu.Items.Add(aboutItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(exitItem);
@@ -2489,6 +2507,22 @@ internal sealed class TrayAppContext : ApplicationContext
         });
         transport.Start();
         UpdateMenu();
+
+        // 外部组网（本机不跑 tailscaled）时，先让 tailnet 和路由表有十秒钟落定，再做一次
+        // 静默自检：通了什么都不做，不通就自动跑一次修复任务，仍然不通才提示一次。
+        // 内置后端形态自己管路由，不需要这一步。
+        if (!tailscale.HasBackend
+            && config.Mode == SyncMode.Client
+            && !string.IsNullOrWhiteSpace(config.Host)
+            && !netStartupChecked)
+        {
+            netStartupChecked = true;
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                await RunNetSelfCheckAsync(false).ConfigureAwait(false);
+            });
+        }
     }
 
     private void StopTransport()
@@ -2502,6 +2536,70 @@ internal sealed class TrayAppContext : ApplicationContext
         UpdateInputCoordinator();
         status = AppText.Text("status.stopped");
         UpdateMenu();
+    }
+
+    /// <summary>
+    /// 一次自检 = 探测 + 必要时自动修复 + 复查。用户点菜单时给结论，开机时静默跑，
+    /// 只有真的修不好才冒一条可点击的提示（点开是 Tailscale 管理后台的子网路由批准页）。
+    /// </summary>
+    private async Task RunNetSelfCheckAsync(bool userInitiated)
+    {
+        if (config.Mode != SyncMode.Client || string.IsNullOrWhiteSpace(config.Host))
+        {
+            if (userInitiated)
+            {
+                ShowNetNotice(AppText.Text("net.serverSide"), ToolTipIcon.Info);
+            }
+
+            return;
+        }
+
+        var host = config.Host;
+        var port = config.Port;
+        if (userInitiated)
+        {
+            ShowNetNotice(AppText.Format("net.checking", host, port), ToolTipIcon.Info);
+        }
+
+        if (await NetProbe.ProbeWithRetryAsync(host, port, userInitiated ? 3 : 2, TimeSpan.FromSeconds(1)).ConfigureAwait(false))
+        {
+            if (userInitiated)
+            {
+                ShowNetNotice(AppText.Format("net.ok", host, port), ToolTipIcon.Info);
+            }
+
+            return;
+        }
+
+        // 修复任务只有装过 1.3.3+ 的机器才有；没有就只能指路，不能假装能修。
+        if (!NetProbe.RepairTaskExists())
+        {
+            ShowNetNotice(AppText.Format("net.unreachable", host, port), ToolTipIcon.Warning);
+            return;
+        }
+
+        if (!netRepairAttempted)
+        {
+            netRepairAttempted = true;
+            NetProbe.RunRepairTask();
+            await Task.Delay(TimeSpan.FromSeconds(8)).ConfigureAwait(false);
+            if (await NetProbe.ProbeWithRetryAsync(host, port, 3, TimeSpan.FromSeconds(3)).ConfigureAwait(false))
+            {
+                ShowNetNotice(AppText.Text("net.repaired"), ToolTipIcon.Info);
+                return;
+            }
+        }
+
+        ShowNetNotice(AppText.Format("net.unreachable", host, port), ToolTipIcon.Warning);
+    }
+
+    private void ShowNetNotice(string text, ToolTipIcon icon)
+    {
+        OnUi(() =>
+        {
+            netNoticePending = icon == ToolTipIcon.Warning;
+            notifyIcon.ShowBalloonTip(5000, AppText.Text("app.name"), text, icon);
+        });
     }
 
     private const string RunRegistryKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
