@@ -4,7 +4,7 @@
 两者都必须是 Ed25519 签名过的 Sparkle appcast，公钥硬编码在 `WinUpdateController.cs`，签名用对应私钥完成。
 私钥不在仓库内。
 
-当前 1.0 还没有发布 feed，因此客户端启动时的更新检查会得到 404、静默跳过——不会误从别的项目拉包。
+当前 1.2 仍未发布 feed，因此客户端启动时的更新检查会得到 404、静默跳过——不会误从别的项目拉包。
 要开启自动更新，流程是：
 
 1. 生成 Sparkle appcast（`<sparkle:version>` 用四段版本号，`<enclosure url>` 指向安装包直链）
