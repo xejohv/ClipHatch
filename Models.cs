@@ -209,6 +209,9 @@ internal sealed class AppConfig
 
     public bool HideDockTab { get; set; }
 
+    /// <summary>让内置后端接受子网路由；用于「家里那台不装 Tailscale、靠路由器网段访问」的部署。</summary>
+    public bool AcceptSubnetRoutes { get; set; }
+
     /// <summary>接收文件的根目录：配置为空时回落到应用数据目录。</summary>
     public string ReceiveRoot => string.IsNullOrWhiteSpace(ReceiveDirectory)
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClipHatch", "Received")

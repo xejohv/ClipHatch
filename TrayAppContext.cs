@@ -181,6 +181,16 @@ internal sealed class TrayAppContext : ApplicationContext
         importConnectionItem.Tag = PanelHiddenTag;
         trayIcon = LoadTrayIcon();
         tailscale = new TailscaleMenuController();
+        if (tailscale.HasBackend)
+        {
+            tailscale.SetAcceptRoutesState(config.AcceptSubnetRoutes);
+            tailscale.AcceptRoutesChanged += on =>
+            {
+                config.AcceptSubnetRoutes = on;
+                ConfigStore.Save(config);
+            };
+        }
+
         inputCoordinator = new InputSharingCoordinator(config.DeviceId, screenLayoutStore);
         updateController = new WinUpdateController(trayIcon, CloseForUpdate);
         checkForUpdatesItem = new ToolStripMenuItem(AppText.Text("menu.checkForUpdates"), null, (_, _) => updateController.CheckForUpdates());
@@ -495,6 +505,11 @@ internal sealed class TrayAppContext : ApplicationContext
         tailscale.StateChanged += () => shellForm.RefreshView();
         // ClipHatch 自己充当 tailscaled 的启动宿主：开机后把后端拉起来，不依赖 IPN。
         tailscale.EnsureBackendNow();
+        if (tailscale.HasBackend && config.AcceptSubnetRoutes)
+        {
+            tailscale.ApplyAcceptRoutes(true);
+        }
+
         tailscale.Refresh();
 
         clipboardMonitor.Start();

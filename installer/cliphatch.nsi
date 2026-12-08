@@ -4,7 +4,7 @@
 !include "x64.nsh"
 
 !define APPNAME "ClipHatch"
-!define VERSION "1.3.0"
+!define VERSION "1.3.1"
 !define PUBLISHER "ClipHatch"
 
 Name "${APPNAME}"
@@ -14,7 +14,7 @@ InstallDirRegKey HKLM "Software\${APPNAME}" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "1.3.0.0"
+VIProductVersion "1.3.1.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "${APPNAME} - Tailscale 与剪贴板/文件同步一体化客户端"
@@ -24,7 +24,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 xejohv"
 !define MUI_ICON "..\stage\icon.ico"
 !define MUI_UNICON "..\stage\icon.ico"
 !define MUI_WELCOMEPAGE_TITLE "ClipHatch 安装"
-!define MUI_WELCOMEPAGE_TEXT "本安装包将安装：$\r$\n$\r$\n  • Tailscale 1.104.7 内核组件（虚拟组网）$\r$\n  • ClipHatch 1.3.0（跨机剪贴板与文件同步）$\r$\n$\r$\n装好后任务栏会出现 ClipHatch 图标，点开即可登录 Tailscale 并查看同步状态。\r\n它的服务名是 ClipHatchNet，不与官方 Tailscale 客户端抢名，两者可以并存。"
+!define MUI_WELCOMEPAGE_TEXT "本安装包将安装：$\r$\n$\r$\n  • Tailscale 1.104.7 内核组件（虚拟组网）$\r$\n  • ClipHatch 1.3.1（跨机剪贴板与文件同步）$\r$\n$\r$\n装好后任务栏会出现 ClipHatch 图标，点开即可登录 Tailscale 并查看同步状态。\r\n它的服务名是 ClipHatchNet，不与官方 Tailscale 客户端抢名，两者可以并存。\r\n如果这台机器的网络已由别处提供（例如家里的路由器已经跑着 Tailscale 并通告了子网），\r\n安装时取消勾选「内置组网后端」，程序就只当普通 TCP 应用使用，不再装第二份 tailscaled。"
 
 !define MUI_FINISHPAGE_RUN "$INSTDIR\ClipHatch.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "立即启动 ClipHatch"
@@ -47,15 +47,21 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-Section "ClipHatch 核心" SecCore
+Section "准备" SecPrep
   SectionIn RO
   ; 必须先结束旧进程再覆盖文件，否则正在运行的 exe 无法替换。
   ; 同时杀 ClipboardSync.exe：1.31 及以前主程序叫这个名字，两个进程并存会双监听、双 offer。
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM ClipHatch.exe'
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM ClipboardSync.exe'
   Sleep 2500
-  SetOutPath "$INSTDIR"
-  SetOverwrite on
+SectionEnd
+
+Section /o "内置组网后端（Tailscale）" SecBackend
+  ; 不勾这一项：本机不跑自己的 tailscaled，网络完全依赖所在环境（例如家里路由器已部署 Tailscale），
+  ; 程序退化成普通 TCP 应用，只保留文本同步与投送。
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" stop ClipHatchNet'
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" delete ClipHatchNet'
+  Sleep 1500
 
   SetOutPath "$INSTDIR\Tailscale"
   File "..\stage\Tailscale\tailscale.exe"
@@ -66,7 +72,23 @@ Section "ClipHatch 核心" SecCore
   ; ClipHatch 自己当宿主，不再分发官方 GUI 客户端；顺手清理旧版残留
   Delete "$INSTDIR\Tailscale\tailscale-ipn.exe"
 
+  ; Tailscale 服务：显式关闭状态加密，避免无 TPM 的机器写不进登录态
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" create ClipHatchNet binPath= $\"$INSTDIR\Tailscale\tailscaled.exe --state=C:\ProgramData\ClipHatch\server-state.conf --encrypt-state=false$\" start= auto'
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" description ClipHatchNet "ClipHatch tunnel service"'
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" start ClipHatchNet'
+
+  ; 服务被停掉时由 ClipHatch 触发这个 SYSTEM 计划任务把服务重新拉起（界面本身不带 UAC 提权）
+  CreateDirectory "C:\ProgramData\ClipHatch"
+  FileOpen $0 "C:\ProgramData\ClipHatch\start-backend.cmd" w
+  FileWrite $0 "@echo off$\r$\nsc start ClipHatchNet$\r$\n"
+  FileClose $0
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Create /TN "ClipHatch-StartBackend" /TR "C:\ProgramData\ClipHatch\start-backend.cmd" /SC ONSTART /RU SYSTEM /RL HIGHEST /F'
+SectionEnd
+
+Section "ClipHatch 核心" SecCore
+  SectionIn RO
   SetOutPath "$INSTDIR"
+  SetOverwrite on
   File "..\stage\ClipHatch\ClipHatch.exe"
   SetOutPath "$INSTDIR\Assets"
   File "..\stage\ClipHatch\Assets\cliphatch.ico"
@@ -82,6 +104,15 @@ Section "ClipHatch 核心" SecCore
   File "..\installer\使用说明.txt"
   File "..\LICENSE"
 
+  ; 这次没勾后端：把上一版留下的后端文件、服务与计划任务一并清掉，别让程序误判成内置模式
+  SectionGetFlags ${SecBackend} $0
+  IntCmp $0 ${SF_SELECTED} backendKept
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" stop ClipHatchNet'
+  nsExec::ExecToLog '"$SYSDIR\sc.exe" delete ClipHatchNet'
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "ClipHatch-StartBackend" /F'
+  RMDir /r "$INSTDIR\Tailscale"
+  backendKept:
+
   ; 清理上一版遗留的入口，避免新旧快捷方式并存
   Delete "$SMSTARTUP\ClipHatch 守护.lnk"
   Delete "$DESKTOP\Clipboard Sync.lnk"
@@ -95,30 +126,16 @@ Section "ClipHatch 核心" SecCore
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayVersion" "${VERSION}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  ; Tailscale 服务：显式关闭状态加密，避免无 TPM 的机器写不进登录态
-  nsExec::ExecToLog '"$SYSDIR\sc.exe" stop ClipHatchNet'
-  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM ClipHatch.exe'
-  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM ClipboardSync.exe'
-  nsExec::ExecToLog '"$SYSDIR\sc.exe" delete ClipHatchNet'
-  Sleep 2000
-  nsExec::ExecToLog '"$SYSDIR\sc.exe" create ClipHatchNet binPath= $\"$INSTDIR\Tailscale\tailscaled.exe --state=C:\ProgramData\ClipHatch\server-state.conf --encrypt-state=false$\" start= auto'
-  nsExec::ExecToLog '"$SYSDIR\sc.exe" description ClipHatchNet "ClipHatch tunnel service"'
-  nsExec::ExecToLog '"$SYSDIR\sc.exe" start ClipHatchNet'
-
-  ; 服务被停掉时由 ClipHatch 触发这个 SYSTEM 计划任务把服务重新拉起（界面本身不带 UAC 提权）
-  CreateDirectory "C:\ProgramData\ClipHatch"
-  FileOpen $0 "C:\ProgramData\ClipHatch\start-backend.cmd" w
-  FileWrite $0 "@echo off$\r$\nsc start ClipHatchNet$\r$\n"
-  FileClose $0
-  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Create /TN "ClipHatch-StartBackend" /TR "C:\ProgramData\ClipHatch\start-backend.cmd" /SC ONSTART /RU SYSTEM /RL HIGHEST /F'
-
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\ClipHatch.lnk" "$INSTDIR\ClipHatch.exe" "" "$INSTDIR\Assets\cliphatch.ico" 0
   CreateShortCut "$SMPROGRAMS\${APPNAME}\卸载 ${APPNAME}.lnk" "$INSTDIR\uninstall.exe"
   CreateShortCut "$SMSTARTUP\ClipHatch.lnk" "$INSTDIR\ClipHatch.exe" "" "$INSTDIR\Assets\cliphatch.ico" 0
   CreateShortCut "$DESKTOP\ClipHatch.lnk" "$INSTDIR\ClipHatch.exe" "" "$INSTDIR\Assets\cliphatch.ico" 0
+
   ; 服务起来后由 ClipHatch 打开 unattended 并拉起后端，不需要官方 GUI 客户端
+  IfFileExists "$INSTDIR\Tailscale\tailscale.exe" 0 +2
   nsExec::ExecToLog '"$INSTDIR\Tailscale\tailscale.exe" set --unattended=true'
+
   ; 安装器是提权进程，Exec 拉起的子进程会跟着安装器退出；走 shell 才是正常用户态启动
   ExecShell "open" "$INSTDIR\ClipHatch.exe"
   ExecWait 'ie4uinit.exe -show'

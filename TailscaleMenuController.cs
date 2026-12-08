@@ -53,6 +53,8 @@ internal sealed class TailscaleMenuController
     private readonly ToolStripMenuItem exitItem = new("出口节点");
     private readonly ToolStripMenuItem connectItem = new("登录 Tailscale…");
     private readonly ToolStripMenuItem disconnectItem = new("断开 Tailscale");
+    private readonly ToolStripMenuItem acceptRoutesItem = new(AppText.Text("menu.acceptRoutes"));
+    private readonly bool hasBackend;
 
     private bool refreshing;
     private string backend = "Unknown";
@@ -77,12 +79,25 @@ internal sealed class TailscaleMenuController
     public TailscaleMenuController()
     {
         tailscaleDir = ResolveTailscaleDir();
+        hasBackend = File.Exists(Exe("tailscaled.exe"));
+
+        // 安装时没勾「内置组网后端」：这台机器只有普通 TCP，网络由所在环境（路由器/系统）提供。
+        if (!hasBackend)
+        {
+            rootItem.Text = AppText.Text("menu.externalNet");
+            rootItem.DropDownItems.Add(new ToolStripMenuItem(AppText.Text("menu.externalNet")) { Enabled = false });
+            ApplyLabels();
+            return;
+        }
+
         connectItem.Click += (_, _) => Connect();
         disconnectItem.Click += (_, _) => Disconnect();
+        acceptRoutesItem.Click += (_, _) => ToggleAcceptRoutes();
         rootItem.DropDownItems.Add(stateItem);
         rootItem.DropDownItems.Add(selfItem);
         rootItem.DropDownItems.Add(devicesItem);
         rootItem.DropDownItems.Add(exitItem);
+        rootItem.DropDownItems.Add(acceptRoutesItem);
         rootItem.DropDownItems.Add(new ToolStripSeparator());
         rootItem.DropDownItems.Add(connectItem);
         rootItem.DropDownItems.Add(disconnectItem);
@@ -90,6 +105,36 @@ internal sealed class TailscaleMenuController
     }
 
     public ToolStripMenuItem Menu => rootItem;
+
+    public bool HasBackend => hasBackend;
+
+    public event Action<bool>? AcceptRoutesChanged;
+
+    public void SetAcceptRoutesState(bool on) => acceptRoutesItem.Checked = on;
+
+    /// <summary>把「接受子网路由」写进 tailscaled 的 prefs；后端没起来时这条命令会失败，调用方负责时机。</summary>
+    public void ApplyAcceptRoutes(bool on)
+    {
+        acceptRoutesItem.Checked = on;
+        if (!hasBackend)
+        {
+            return;
+        }
+
+        _ = Task.Run(() => RunCli("set", on ? "--accept-routes=true" : "--accept-routes=false"));
+    }
+
+    private void ToggleAcceptRoutes()
+    {
+        var on = !acceptRoutesItem.Checked;
+        acceptRoutesItem.Checked = on;
+        if (hasBackend)
+        {
+            _ = Task.Run(() => RunCli("set", on ? "--accept-routes=true" : "--accept-routes=false"));
+        }
+
+        AcceptRoutesChanged?.Invoke(on);
+    }
 
     private static string ResolveTailscaleDir()
     {
@@ -134,6 +179,11 @@ internal sealed class TailscaleMenuController
 
     private void EnsureBackend(bool force)
     {
+        if (!hasBackend)
+        {
+            return;
+        }
+
         if (!force && (DateTime.UtcNow - lastKick).TotalSeconds < 20)
         {
             return;
@@ -178,6 +228,11 @@ internal sealed class TailscaleMenuController
     /// </summary>
     private void EnsureService()
     {
+        if (!hasBackend)
+        {
+            return;
+        }
+
         if (AreServicesRunning())
         {
             return;
@@ -292,6 +347,11 @@ internal sealed class TailscaleMenuController
     /// <summary>后台刷新状态；发现后端没起来就由 ClipHatch 拉起（不再启动 IPN）。</summary>
     public void Refresh()
     {
+        if (!hasBackend)
+        {
+            return;
+        }
+
         if (refreshing)
         {
             return;
@@ -629,6 +689,13 @@ internal sealed class TailscaleMenuController
 
     private void ApplyLabels()
     {
+        if (!hasBackend)
+        {
+            rootItem.Text = AppText.Text("menu.externalNet");
+            StateChanged?.Invoke();
+            return;
+        }
+
         var stateText = backend switch
         {
             "Running" => selfOnline ? "已连接" : "连接中…",
@@ -740,6 +807,11 @@ internal sealed class TailscaleMenuController
 
     private void Connect()
     {
+        if (!hasBackend)
+        {
+            return;
+        }
+
         _ = Task.Run(() =>
         {
             RunCli("set", "--unattended=true");
@@ -811,6 +883,11 @@ internal sealed class TailscaleMenuController
 
     private void Disconnect()
     {
+        if (!hasBackend)
+        {
+            return;
+        }
+
         _ = Task.Run(() =>
         {
             Run(Exe("tailscale.exe"), "down", 10);
