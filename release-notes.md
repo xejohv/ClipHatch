@@ -14,4 +14,7 @@ TailClip 1.2
 安装
 - 版本号 1.2.0.0，安装器图标与程序图标同步换新。
 
-历史版本见 https://github.com/xejohv/tailclip/releases
+历史版本
+- 1.1　文件改成「投送」：拖一次、选一台、对端领一次；这一版移除面板与文本历史，1.2 已恢复
+- 1.0　首个公开版：文本自动同步 + 图片/文件 offer + 右缘悬浮条
+完整说明见 https://github.com/xejohv/tailclip/releases
